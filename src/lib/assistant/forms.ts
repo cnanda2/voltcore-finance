@@ -41,13 +41,13 @@ function poNoField(): FieldDef {
   return { key: 'poNo', kind: 'text', label: 'PO Number', required: true, extractors: [/\bpo(?:\s*(?:no\.?|number))?\s*:?\s*([A-Za-z0-9/-]+?)(?=\s+(?:cost\s*cent|dept|department|pm\b|project manager|job|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
 }
 function costCenterField(): FieldDef {
-  return { key: 'costCenter', kind: 'text', label: 'Cost Center', required: true, extractors: [/\bcost\s*cent(?:er|re)\s*:?\s*([A-Za-z0-9][A-Za-z0-9 /-]*?)(?=\s+(?:dept\.?|department|pm\b|project manager|job|po\b|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
+  return { key: 'costCenter', kind: 'text', label: 'Cost Center', extractors: [/\bcost\s*cent(?:er|re)\s*:?\s*([A-Za-z0-9][A-Za-z0-9 /-]*?)(?=\s+(?:dept\.?|department|pm\b|project manager|job|po\b|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
 }
 function departmentField(): FieldDef {
-  return { key: 'department', kind: 'text', label: 'Department', required: true, extractors: [/\b(?:dept\.?|department)\s*:?\s*([A-Za-z][A-Za-z ]*?)(?=\s+(?:pm\b|project manager|cost\s*cent|job|po\b|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
+  return { key: 'department', kind: 'text', label: 'Department', extractors: [/\b(?:dept\.?|department)\s*:?\s*([A-Za-z][A-Za-z ]*?)(?=\s+(?:pm\b|project manager|cost\s*cent|job|po\b|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
 }
 function projectManagerField(): FieldDef {
-  return { key: 'projectManager', kind: 'text', label: 'Project Manager', required: true, extractors: [/\b(?:pm|project manager)\s*:?\s*([A-Za-z][A-Za-z. ]*?)(?=\s+(?:cost\s*cent|dept|department|job|po\b|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
+  return { key: 'projectManager', kind: 'text', label: 'Project Manager', extractors: [/\b(?:pm|project manager)\s*:?\s*([A-Za-z][A-Za-z. ]*?)(?=\s+(?:cost\s*cent|dept|department|job|po\b|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };
 }
 function poIdField(): FieldDef {
   return { key: 'poId', kind: 'po', label: 'PO Number', required: true, extractors: [/\bpo(?:\s*(?:no\.?|number))?\s*:?\s*([A-Za-z0-9/-]+?)(?=\s+(?:cost\s*cent|dept|department|pm\b|project manager|job|site|â‚¹|rs\.?|for|of|on|dated)|$)/i] };

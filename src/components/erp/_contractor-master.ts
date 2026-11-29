@@ -76,11 +76,18 @@ export function useContractors() {
 
   /** Options for a `<select>` / SearchableSelect, with a master-derived sublabel. */
   const options = useMemo(
-    () => contractors.map((c) => ({
-      value: c.name,
-      label: c.name,
-      sublabel: [c.vendorCode, c.vendorType, c.city].filter(Boolean).join(' · ') || undefined,
-    })),
+    () => {
+      const seen = new Set<string>();
+      return contractors.flatMap((c) => {
+        if (seen.has(c.name)) return [];
+        seen.add(c.name);
+        return [{
+          value: c.name,
+          label: c.name,
+          sublabel: [c.vendorCode, c.vendorType, c.city].filter(Boolean).join(' · ') || undefined,
+        }];
+      });
+    },
     [contractors],
   );
 
@@ -91,7 +98,7 @@ export function useContractors() {
    */
   const optionsWith = useCallback(
     (existing: string[]) => {
-      const extra = existing.filter((v) => v && !names.includes(v));
+      const extra = [...new Set(existing.filter((v) => v && !names.includes(v)))];
       const extras = extra.map((v) => ({ value: v, label: v, sublabel: 'Not in contractor master' }));
       return [...options, ...extras];
     },

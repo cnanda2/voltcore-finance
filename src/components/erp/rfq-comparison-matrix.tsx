@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { useTableControls, PaginationBar } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
+import { remapDanglingBids } from '@/lib/rfq-bid-repair';
 
 interface LineItem { id: number; description: string; qty: number; unit: string; }
 interface Bid { id?: number; vendorId: number; lineItemId: number; unitPrice: number; leadTime: number; notes?: string | null; compliant?: boolean; }
@@ -65,12 +66,15 @@ export default function RfqComparisonMatrix() {
   const [sites, setSites] = useState<{ id: number; name: string }[]>([]);
   const [jobs, setJobs] = useState<{ id: number; jobCode: string; siteId: number }[]>([]);
   const [selectedVendor, setSelectedVendor] = useState<number | null>(null);
+  // POs raised from the quotation comparison are tagged "<rfqNo> — …" — the
+  // Awarded flag alone is not proof that a PO exists.
+  const [poWorkDescs, setPoWorkDescs] = useState<string[]>([]);
 
   // Generate PO dialog (PDF: Final Order Configuration + Financial Summary + Checklist)
   const [poOpen, setPoOpen] = useState(false);
   const [poSaving, setPoSaving] = useState(false);
   const [poForm, setPoForm] = useState({
-    siteId: '', jobCode: '', costCenter: 'CC-PROJ', department: 'Procurement',
+    siteId: '', jobCode: '', costCenter: '', department: '',
     projectManager: '', date: new Date().toISOString().split('T')[0],
     paymentTerms: 'Net 30', freight: 0, vatPercent: 15, instructions: '',
   });
@@ -80,22 +84,28 @@ export default function RfqComparisonMatrix() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [rfqRes, vendRes, siteRes, jobRes] = await Promise.all([
+      const [rfqRes, vendRes, siteRes, jobRes, poRes] = await Promise.all([
         fetch('/api/procurement/rfqs').then(r => r.json()).catch(() => null),
         fetch('/api/fin/vendors').then(r => r.json()).catch(() => null),
         fetch('/api/fin/sites').then(r => r.json()).catch(() => null),
         fetch('/api/fin/jobs').then(r => r.json()).catch(() => null),
+        fetch('/api/fin/purchase-orders').then(r => r.json()).catch(() => null),
       ]);
       if (vendRes?.success) setVendorNames(Object.fromEntries((vendRes.data || []).map((v: { id: number; name: string }) => [v.id, v.name])));
       if (siteRes?.success) setSites((siteRes.data || []).map((s: { id: number; name: string }) => ({ id: s.id, name: s.name })));
       if (jobRes?.success) setJobs((jobRes.data || []).map((j: { id: number; jobCode: string; siteId: number }) => ({ id: j.id, jobCode: j.jobCode, siteId: j.siteId })));
+      if (poRes?.success) setPoWorkDescs((poRes.data || []).map((p: { descriptionOfWork?: string | null }) => p.descriptionOfWork || '').filter(Boolean));
       if (rfqRes?.success && rfqRes.data?.length) {
-        setRfqs(rfqRes.data.map((r: { id: number; rfqNo: string; description: string; project: string; status: string; lineItems: LineItem[]; bids: Bid[] }) => ({
+        const mapped: RFQ[] = rfqRes.data.map((r: { id: number; rfqNo: string; description: string; project: string; status: string; lineItems: LineItem[]; bids: Bid[] }) => ({
           id: r.id, rfqNo: r.rfqNo, description: r.description || '', project: r.project || '', status: r.status || '',
           lineItems: (r.lineItems || []).map((li: LineItem) => ({ id: li.id, description: li.description, qty: li.qty, unit: li.unit })),
-          bids: (r.bids || []).map((b: Bid) => ({ vendorId: b.vendorId, lineItemId: b.lineItemId, unitPrice: b.unitPrice, leadTime: b.leadTime, notes: b.notes, compliant: b.compliant })),
-        })));
-        setSelectedId(rfqRes.data[0]?.id ?? null);
+          bids: (r.bids || []).map((b: Bid) => ({ id: b.id, vendorId: b.vendorId, lineItemId: b.lineItemId, unitPrice: b.unitPrice, leadTime: b.leadTime, notes: b.notes, compliant: b.compliant })),
+        }));
+        // Bids recorded before line-item ids were stabilised point at ids this RFQ
+        // no longer owns; re-link them so the matrix and the PO payload get prices.
+        mapped.forEach(r => remapDanglingBids(r.lineItems, r.bids));
+        setRfqs(mapped);
+        setSelectedId(prev => prev ?? mapped[0]?.id ?? null);
       }
     } catch { /* empty state — no sample data */ }
     finally { setLoading(false); }
@@ -108,6 +118,7 @@ export default function RfqComparisonMatrix() {
   const totalLowest = matrix.vendors.length ? Math.min(...matrix.vendors.map(v => matrix.totals[v])) : 0;
   const winner = matrix.vendors.find(v => matrix.totals[v] === totalLowest) ?? null;
   const isAwarded = selected?.status === 'Awarded';
+  const hasPo = !!selected && poWorkDescs.some(d => d.startsWith(selected.rfqNo));
   const selectedTotal = selectedVendor !== null ? matrix.totals[selectedVendor] || 0 : 0;
   const selectedBidCount = selected && selectedVendor !== null ? selected.bids.filter(b => b.vendorId === selectedVendor).length : 0;
 
@@ -128,8 +139,8 @@ export default function RfqComparisonMatrix() {
 
   const generatePO = async () => {
     if (!selected || selectedVendor === null) return;
-    if (!poForm.siteId || !poForm.jobCode || !poForm.costCenter.trim() || !poForm.projectManager.trim()) {
-      toast.error('Site, Job Code, Cost Center and Project Manager are required');
+    if (!poForm.siteId || !poForm.jobCode) {
+      toast.error('Site and Job Code are required');
       return;
     }
     setPoSaving(true);
@@ -140,7 +151,7 @@ export default function RfqComparisonMatrix() {
         const unitRate = bid?.unitPrice || 0;
         return { description: li.description, unitOfMeasure: li.unit, quantity: li.qty, unitRate, taxPercent: Number(poForm.vatPercent) || 0, total: Math.round(unitRate * li.qty * 100) / 100 };
       });
-      if (!items.some(i => i.total > 0)) { toast.error('Selected supplier has no priced bids'); return; }
+      if (!items.some(i => i.total > 0)) { toast.error(`${vName(selectedVendor)} has no priced bid for any line item of ${selected.rfqNo} — record the response in RFQ Management, then retry`); return; }
       const res = await fetch('/api/fin/purchase-orders', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -149,9 +160,9 @@ export default function RfqComparisonMatrix() {
           vendorName: vName(selectedVendor),
           siteId: Number(poForm.siteId),
           jobCode: poForm.jobCode,
-          costCenter: poForm.costCenter.trim(),
-          department: poForm.department.trim() || 'Procurement',
-          projectManager: poForm.projectManager.trim(),
+          costCenter: poForm.costCenter.trim() || null,
+          department: poForm.department.trim() || null,
+          projectManager: poForm.projectManager.trim() || null,
           date: new Date(poForm.date).toISOString(),
           descriptionOfWork: `${selected.rfqNo} — ${selected.description}`,
           termsConditions: `${poForm.paymentTerms} • ${poForm.instructions}`,
@@ -176,6 +187,7 @@ export default function RfqComparisonMatrix() {
         return;
       }
       setRfqs(prev => prev.map(r => r.id === selected.id ? { ...r, status: 'Awarded' } : r));
+      setPoWorkDescs(prev => [...prev, `${selected.rfqNo} — ${selected.description}`]);
       setPoOpen(false);
       toast.success(`PO ${json.data.poNo} created for ${vName(selectedVendor)} — sent for approval`);
     } catch {
@@ -237,7 +249,8 @@ export default function RfqComparisonMatrix() {
                     <p className="text-[10px] text-[#5a6878]">{selected.project} · {selected.lineItems.length} line items</p>
                   </div>
                   <div className="flex items-center gap-2">
-                    {isAwarded && <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#00e676] bg-[#00e676]/10 px-3 py-1.5 rounded-lg"><ShieldCheck size={13} /> PO Generated</span>}
+                    {hasPo && <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#00e676] bg-[#00e676]/10 px-3 py-1.5 rounded-lg"><ShieldCheck size={13} /> PO Generated</span>}
+                    {!hasPo && isAwarded && <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg"><Clock size={13} /> Awarded · PO pending</span>}
                     {winner && <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg"><Trophy size={13} /> Best: {vName(winner)}</div>}
                   </div>
                 </div>
@@ -245,8 +258,8 @@ export default function RfqComparisonMatrix() {
                   <table className="w-full text-[11px]">
                     <thead><tr className="border-b border-[#252e3a] bg-[#0a0d12]">
                       <th className="text-left py-3 px-4 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px]">Line Item</th>
-                      {matrix.vendors.map(v => (
-                        <th key={v} className="text-right px-3 py-3 text-[10px] font-bold text-[#e2e8f0]">{vName(v)}</th>
+                      {matrix.vendors.map((v, vi) => (
+                        <th key={`v-${vi}`} className="text-right px-3 py-3 text-[10px] font-bold text-[#e2e8f0]">{vName(v)}</th>
                       ))}
                     </tr></thead>
                     <tbody className="divide-y divide-[#1a2028]">
@@ -256,10 +269,10 @@ export default function RfqComparisonMatrix() {
                             <div className="text-[#e2e8f0] font-semibold">{row.item.description}</div>
                             <div className="text-[9px] text-[#5a6878]">Qty {row.item.qty} {row.item.unit}</div>
                           </td>
-                          {matrix.vendors.map(v => {
+                          {matrix.vendors.map((v, vi) => {
                             const c = row.vendors[v];
                             return (
-                              <td key={v} className="px-3 py-2.5 text-right">
+                              <td key={`v-${vi}`} className="px-3 py-2.5 text-right">
                                 {c.bid ? (
                                   <div>
                                     <span className={`font-mono text-[11px] font-bold ${c.isLowest ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>
@@ -275,8 +288,8 @@ export default function RfqComparisonMatrix() {
                       ))}
                       <tr className="bg-[#0a0d12] border-t border-[#252e3a]">
                         <td className="py-3 px-4 text-[10px] font-bold uppercase tracking-wider text-[#5a6878]">Total (qty × rate)</td>
-                        {matrix.vendors.map(v => (
-                          <td key={v} className={`px-3 py-3 text-right font-mono text-[12px] font-bold ${matrix.totals[v] === totalLowest && winner === v ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>₹{(matrix.totals[v] || 0).toLocaleString('en-IN')}</td>
+{matrix.vendors.map((v, vi) => (
+                          <td key={`v-${vi}`} className={`px-3 py-3 text-right font-mono text-[12px] font-bold ${matrix.totals[v] === totalLowest && winner === v ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>₹{(matrix.totals[v] || 0).toLocaleString('en-IN')}</td>
                         ))}
                       </tr>
                     </tbody>
@@ -292,18 +305,19 @@ export default function RfqComparisonMatrix() {
             <div className="bg-[#161c24] border border-[#252e3a] rounded-xl p-4">
               <div className="flex items-center justify-between mb-3">
                 <h4 className="text-[10px] font-bold uppercase tracking-wider text-[#5a6878]">Select Supplier</h4>
-                <button onClick={openPoDialog} disabled={!isAwarded && selectedVendor === null}
+                <button onClick={openPoDialog} disabled={selectedVendor === null || hasPo}
+                  title={hasPo ? 'A Purchase Order already exists for this RFQ' : selectedVendor === null ? 'Select a supplier first' : undefined}
                   className="px-4 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-bold hover:bg-[#e8991a] transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
-                  <ShoppingCart size={13} /> Generate PO
+                  <ShoppingCart size={13} /> {hasPo ? 'PO Already Generated' : 'Generate PO'}
                 </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {matrix.vendors.map(v => {
+                {matrix.vendors.map((v, vi) => {
                   const score = vendorScore(selected, v);
                   const leadDays = selected.bids.filter(b => b.vendorId === v).reduce((m, b) => Math.max(m, b.leadTime), 0);
                   const isSel = selectedVendor === v;
                   return (
-                    <button key={v} onClick={() => setSelectedVendor(v)}
+                    <button key={`v-${vi}`} onClick={() => setSelectedVendor(v)}
                       className={`text-left bg-[#0d1117] rounded-xl p-3.5 border transition-all ${isSel ? 'border-[#a78bfa] bg-[#a78bfa]/5 ring-1 ring-[#a78bfa]/40' : 'border-[#252e3a] hover:border-[#a78bfa]/40'}`}>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[12px] font-bold text-[#e2e8f0]">{vName(v)}</span>
@@ -363,7 +377,7 @@ export default function RfqComparisonMatrix() {
                 <input type="date" value={poForm.date} onChange={e => setPoForm({ ...poForm, date: e.target.value })} className={inputCls} />
               </div>
               <div>
-                <label className={lbl}>Cost Center *</label>
+                <label className={lbl}>Cost Center</label>
                 <input value={poForm.costCenter} onChange={e => setPoForm({ ...poForm, costCenter: e.target.value })} className={inputCls} placeholder="CC-PROJ" />
               </div>
               <div>
@@ -371,7 +385,7 @@ export default function RfqComparisonMatrix() {
                 <input value={poForm.department} onChange={e => setPoForm({ ...poForm, department: e.target.value })} className={inputCls} />
               </div>
               <div>
-                <label className={lbl}>Project Manager *</label>
+                <label className={lbl}>Project Manager</label>
                 <input value={poForm.projectManager} onChange={e => setPoForm({ ...poForm, projectManager: e.target.value })} className={inputCls} placeholder="Name" />
               </div>
               <div>
@@ -413,7 +427,6 @@ export default function RfqComparisonMatrix() {
                   { ok: !!poForm.siteId && !!poForm.jobCode, label: 'Site & job code assigned' },
                   { ok: selectedBidCount >= (selected?.lineItems.length || 1), label: `Supplier quoted all ${selected?.lineItems.length || 0} line items` },
                   { ok: poTotal > 0, label: 'Price within PR budget (PR match)' },
-                  { ok: !!poForm.projectManager.trim(), label: 'Project manager accountable' },
                 ].map(c => (
                   <div key={c.label} className="flex items-center gap-2">
                     <Check size={12} className={c.ok ? 'text-[#00e676]' : 'text-[#2e3a48]'} />

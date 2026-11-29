@@ -130,8 +130,8 @@ const AREA_DEFS: HelpArea[] = [
     id: 'procurement',
     name: 'Purchase Management',
     greeting:
-      "Hi! I'm your **Purchase Management** helper. Ask about requisitions, RFQs, purchase orders, vendors or GRN matching — e.g. *\"how do I award an RFQ\"*.",
-    placeholder: 'Ask - e.g. "how do I raise a purchase requisition"',
+      "Hi! I'm your **Purchase Management** helper. Ask about requisitions, RFQs, purchase orders, vendors or GRN matching — e.g. *\"how do I record a vendor bid\"*.",
+    placeholder: 'Ask - e.g. "how do I record a vendor bid"',
     entries: PROCUREMENT_HELP_ENTRIES,
     assistant: false,
     moduleIds: [

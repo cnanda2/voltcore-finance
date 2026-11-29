@@ -57,7 +57,7 @@ The typical flow is **PR → RFQ → PO → GRN → Bill → Payment**.`,
     body: `### Procure-to-pay
 
 1. **PR Module** — a site engineer raises a PR; it goes through approval.
-2. **RFQ** — invite vendors, record each vendor's bid, compare, and **award** (this creates the PO).
+2. **RFQ** — create it, record each vendor's bid in the RFQ detail → **Vendor Bids**, compare in **Bid Comparison**, then **Create PO** (marks the RFQ Awarded and raises the PO).
 3. **Purchase Order** — approve the PO (Draft → Pending Approval → Approved → Converted).
 4. **GRN** — record goods received against the PO (Inventory → Material Receipt / Site Store).
 5. **3-Way Match** — check PO qty vs GRN qty vs invoice; fix short receipts and variances.
@@ -102,19 +102,29 @@ Open a PR to see its **Approval Workflow** — Site Engineer → Project Manager
     keywords: [
       'rfq', 'request for quotation', 'quotation', 'quote', 'vendor bids', 'bid', 'bids',
       'award', 'awarded', 'invite vendors', 'bid comparison', 'lowest price', 'compare',
+      'price', 'prices', 'unit price', 'rate', 'no price', 'where to enter price', 'responses',
+      'response not received', '0 responses', 'mark as sent', 'draft', 'sent', 'responses received',
     ],
-    summary: 'Create an RFQ, record vendor bids, compare and award.',
+    summary: 'Create an RFQ, record vendor bids (prices) in Vendor Bids, compare and award.',
     body: `### RFQ Management
 
-1. **New RFQ** — enter the description, project, issue date and **response deadline**, then add line items (description, qty, unit).
-2. Open the RFQ and go through its tabs:
-   - **Line Items** — what you are asking for
-   - **Invited Vendors** — who received it
-   - **Vendor Bids** — enter each vendor's unit price, lead time and compliance
-   - **Bid Comparison** — totals per vendor with the **Best Price** highlighted and a *Recommended* vendor
-3. When you're happy, **Confirm Purchase Order** — the RFQ is marked **Awarded** and a **Purchase Order** is created for that vendor.
+An RFQ is a **request for quotation** — it captures *what* you need and *from whom*, not the price. Prices are the vendors' responses, so they are **not entered when you create the RFQ**.
 
-**Statuses:** Draft · Sent · Responses In · Awarded.
+**1. Create the RFQ**
+- **New RFQ** — description, project, issue date and **response deadline** (it must be on or after the issue date), then add line items (description, qty, unit).
+- Pick the contractors to invite under **Invited Vendors** — only vendors from the Contractors master are offered.
+- A new RFQ is created as **Sent**. A **Draft** RFQ can be moved on with **Mark as Sent** in its detail view.
+
+**2. Record each vendor's response**
+- On the RFQ row click the green **Bids** button (or the RFQ No) to open the RFQ detail. The pencil is only for editing the RFQ setup — it has no price fields.
+- In the **Vendor Bids** tab, choose a vendor, then enter the **Unit Price**, **Lead time** and **Compliant** flag for each line item, and click **Save {vendor} Bids**.
+- Saving a quote moves the RFQ to **Responses Received**. An RFQ that still shows **0 responses** simply has no vendor price saved yet.
+
+**3. Compare and award**
+- The **Bid Comparison** tab shows each vendor's totals, with the **Best Price** highlighted and a *Recommended* vendor.
+- Click **Create PO – {vendor}** (choose the destination job) to mark the RFQ **Awarded** and raise a Purchase Order.
+
+**Statuses:** Draft · Sent · Responses Received · Awarded · Cancelled.
 
 The **Quotation Comparison** screen shows the same bids as a line-by-line matrix with the lowest compliant bid highlighted.`,
     links: [{ label: 'Quotation Comparison', moduleId: 'rfq-comparison-matrix' }],

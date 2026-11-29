@@ -121,8 +121,11 @@ export default function ProcurementRFQ() {
   const [deleteTarget, setDeleteTarget] = useState<RFQ | null>(null);
   const [poConfirmOpen, setPoConfirmOpen] = useState(false);
   const [poVendorId, setPoVendorId] = useState<number | null>(null);
+  const [poJobCode, setPoJobCode] = useState('');
+  const [poCreating, setPoCreating] = useState(false);
   const [activeVendorTab, setActiveVendorTab] = useState<number | null>(null);
   const [vendorBidsEdit, setVendorBidsEdit] = useState<VendorBid[]>([]);
+  const [savingVendorBids, setSavingVendorBids] = useState(false);
   const [detailTab, setDetailTab] = useState<'bids' | 'compare'>('bids');
   const [importOpen, setImportOpen] = useState(false);
 
@@ -157,7 +160,7 @@ export default function ProcurementRFQ() {
   const [masterItems, setMasterItems] = useState<MasterItem[]>([]);
   // Projects / Jobs (WBS) from setup for the Project picker.
   const [projects, setProjects] = useState<Array<{ id: string | number; code: string; name: string }>>([]);
-  const [jobs, setJobs] = useState<Array<{ id: number; jobCode: string; description: string | null }>>([]);
+  const [jobs, setJobs] = useState<Array<{ id: number; jobCode: string; description: string | null; siteId: number }>>([]);
   useEffect(() => {
     fetch('/api/fin/item-categories').then(r => readJsonSafe(r)).then(j => { if (j.success) setItemCategories(j.data ?? []); });
     fetch('/api/fin/items').then(r => readJsonSafe(r)).then(j => { if (j.success) setMasterItems(j.data ?? []); });
@@ -233,6 +236,7 @@ export default function ProcurementRFQ() {
 
   const saveForm = () => {
     if (!form.rfqNo || !form.description || !form.issueDate || !form.responseDeadline || !form.project) { toast.error('Fill required fields'); return; }
+    if (new Date(form.responseDeadline) < new Date(form.issueDate)) { toast.error('Response deadline cannot be before the issue date'); return; }
     if (formVendors.length === 0) { toast.error('Invite at least one vendor'); return; }
     if (!formLines.some(l => l.description.trim())) { toast.error('Add at least one line item'); return; }
     const body = { ...form, vendorIds: formVendors, lineItems: formLines };
@@ -285,23 +289,37 @@ export default function ProcurementRFQ() {
     });
   };
 
-  const saveVendorBids = () => {
-    if (!detailRfq || !activeVendorTab) return;
-    const saved: VendorBid[] = [];
-    for (const b of vendorBidsEdit) {
-      const hasPrice = Number.isFinite(b.unitPrice) && b.unitPrice > 0;
-      const hasLead = Number.isFinite(b.leadTime) && b.leadTime >= 0;
-      if (!hasPrice && !hasLead && !b.notes.trim() && !b.compliant) continue;
-      if (!hasPrice) { toast.error('Enter unit price for all vendors'); return; }
-      if (!hasLead) { toast.error('Enter lead time for all vendors'); return; }
-      saved.push(b);
+  const saveVendorBids = async () => {
+    if (!detailRfq || activeVendorTab === null || savingVendorBids) return;
+    const saved = vendorBidsEdit.filter(b => Number.isFinite(b.unitPrice) && b.unitPrice > 0);
+    if (saved.length === 0) { toast.error('Enter a unit price for at least one line item'); return; }
+    if (saved.some(b => !Number.isInteger(b.leadTime) || b.leadTime < 0)) {
+      toast.error('Enter a whole-number lead time of 0 or more days for each priced item');
+      return;
     }
-    const otherBids = (detailRfq.bids ?? []).filter(b => b.vendorId !== activeVendorTab);
-    const updated: RFQ = { ...detailRfq, bids: [...otherBids, ...saved], status: 'Responses Received' };
-    fetch('/api/procurement/rfqs/' + detailRfq.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) })
-      .then(res => res.json())
-      .then(json => { if (json.success) { const merged = mergeRfq(updated, json.data); setRfqs(prev => prev.map(r => r.id === updated.id ? merged : r)); setDetailRfq(merged); toast.success('Bids saved for ' + vendorName(activeVendorTab)); } else toast.error(json.error || 'Failed to save bids'); })
-      .catch(() => toast.error('Failed to save bids'));
+
+    setSavingVendorBids(true);
+    try {
+      const res = await fetch('/api/procurement/rfqs/' + detailRfq.id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ vendorBidVendorId: activeVendorTab, bids: saved }),
+      });
+      const json = await readJsonSafe(res);
+      if (!res.ok || !json.success) {
+        toast.error(json.error || `Failed to save bids (HTTP ${res.status})`);
+        return;
+      }
+      const merged = mergeRfq(detailRfq, json.data);
+      setRfqs(prev => prev.map(r => r.id === merged.id ? merged : r));
+      setDetailRfq(merged);
+      setVendorBidsEdit((merged.bids ?? []).filter(b => b.vendorId === activeVendorTab));
+      toast.success('Bids saved for ' + vendorName(activeVendorTab));
+    } catch {
+      toast.error('Network error while saving bids');
+    } finally {
+      setSavingVendorBids(false);
+    }
   };
 
   const canAward = (r: RFQ): boolean => r.status === 'Responses Received' || r.status === 'Sent';
@@ -323,26 +341,78 @@ export default function ProcurementRFQ() {
     if (!detailRfq) return;
     const rec = recommendVendor(detailRfq);
     if (!rec) { toast.error('No vendor responses to create PO from'); return; }
-    setPoVendorId(rec); setPoConfirmOpen(true);
+    setPoVendorId(rec);
+    setPoJobCode(prev => prev || jobs[0]?.jobCode || '');
+    setPoConfirmOpen(true);
   };
 
-  const confirmCreatePO = () => {
+  // Awards the RFQ and raises the actual Purchase Order — the dialog promises a
+  // PO, so a status flip alone would leave the register empty.
+  const confirmCreatePO = async () => {
     if (!detailRfq || !poVendorId) return;
-    const rfq: RFQ = { ...detailRfq, status: 'Awarded' };
-    fetch('/api/procurement/rfqs/' + detailRfq.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rfq) })
-      .then(res => res.json())
-      .then(json => {
-        if (json.success) {
-          const merged = mergeRfq(rfq, json.data);
-          setRfqs(prev => prev.map(r => r.id === rfq.id ? merged : r)); setDetailRfq(merged);
-          setPoConfirmOpen(false);
-          toast.success('PO awarded to ' + vendorName(poVendorId) + ' - ' + formatINR(totalBid(poVendorId, merged.lineItems ?? [], merged.bids ?? [])));
-        } else toast.error(json.error || 'Failed to create PO');
-      })
-      .catch(() => toast.error('Failed to create PO'));
+    const job = jobs.find(j => j.jobCode === poJobCode);
+    if (!job) { toast.error('Select the destination job for this PO'); return; }
+    const lineItems = detailRfq.lineItems ?? [];
+    const vendorBids = (detailRfq.bids ?? []).filter(b => b.vendorId === poVendorId);
+    const items = lineItems.map(li => {
+      const bid = vendorBids.find(b => b.lineItemId === li.id);
+      const unitRate = bid?.unitPrice ?? 0;
+      return { description: li.description, unitOfMeasure: li.unit, quantity: li.qty, unitRate, taxPercent: 0, total: Math.round(unitRate * li.qty * 100) / 100 };
+    });
+    if (!items.some(i => i.total > 0)) { toast.error('No priced bids for this vendor — record the response in Vendor Bids first'); return; }
+    const subtotal = Math.round(items.reduce((s, i) => s + i.total, 0) * 100) / 100;
+    setPoCreating(true);
+    try {
+      const poRes = await fetch('/api/fin/purchase-orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          vendorId: String(poVendorId),
+          vendorName: vendorName(poVendorId),
+          siteId: Number(job.siteId),
+          jobCode: job.jobCode,
+          date: new Date().toISOString(),
+          descriptionOfWork: `${detailRfq.rfqNo} — ${detailRfq.description || ''}`,
+          termsConditions: `Against ${detailRfq.rfqNo}`,
+          subtotal,
+          taxAmount: 0,
+          totalAmount: subtotal,
+          status: 'Pending Approval',
+          items: { create: items },
+        }),
+      });
+      const poJson = await poRes.json().catch(() => null);
+      if (!poJson?.success) { toast.error(poJson?.error || 'Failed to create PO'); return; }
+      const rfqRes = await fetch('/api/procurement/rfqs/' + detailRfq.id, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'Awarded' }),
+      });
+      const rfqJson = await rfqRes.json().catch(() => null);
+      if (!rfqJson?.success) {
+        toast.error(`PO ${poJson.data?.poNo || ''} created, but the RFQ could not be marked Awarded — update it manually`);
+        setPoConfirmOpen(false);
+        return;
+      }
+      const merged = mergeRfq({ ...detailRfq, status: 'Awarded' }, rfqJson.data);
+      setRfqs(prev => prev.map(r => r.id === detailRfq.id ? merged : r));
+      setDetailRfq(merged);
+      setPoConfirmOpen(false);
+      toast.success(`PO ${poJson.data?.poNo} created for ${vendorName(poVendorId)} — sent for approval`);
+    } catch {
+      toast.error('Network error');
+    } finally {
+      setPoCreating(false);
+    }
   };
 
-  const filteredVendors = vendorList.filter(v => v.name.toLowerCase().includes(formSearch.toLowerCase()));
+  // Only real contractors from the master can be invited; legacy placeholder
+  // vendors stay visible only if an existing RFQ already has them selected.
+  const contractorIds = useMemo(() => new Set(contractors.map(c => c.id)), [contractors]);
+  const filteredVendors = vendorList.filter(v =>
+    (contractorIds.has(v.id) || formVendors.includes(v.id)) &&
+    v.name.toLowerCase().includes(formSearch.toLowerCase()),
+  );
   const daysRemaining = detailRfq ? daysUntil(detailRfq.responseDeadline) : 0;
   const recommendId = detailRfq ? recommendVendor(detailRfq) : null;
 
@@ -406,6 +476,7 @@ export default function ProcurementRFQ() {
         <div className="vc-panel-header">
           <FileText size={15} className="text-[#f5a623]" />
           <span className="text-[12px] font-semibold text-[#e2e8f0]">RFQ Management</span>
+          <span className="text-[10px] text-[#5a6878] hidden md:inline ml-2">&middot; click <span className="text-[#00e676] font-semibold">Bids</span> on a row to record a vendor response</span>
           <span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-auto">{tc.total}</span>
           <div className="ml-2"><SearchInput value={tc.search} onChange={tc.setSearch} placeholder="Search RFQs..." /></div>
           <button onClick={() => setImportOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Upload size={13} /> Import</button><ExportButton records={rfqs} columns={RFQ_COLUMNS} filename="purchase-rfq" />
@@ -448,9 +519,10 @@ export default function ProcurementRFQ() {
                       </span>
                     </td>
                     <td className="py-2.5 px-3"><span className={'inline-block px-2 py-0.5 rounded text-[10px] font-medium ' + (STATUS_STYLES[r.status] || '')}>{r.status}</span></td>
-                    <td className="py-2.5 px-3"><div className="flex gap-1">
-                      <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13} /></button>
-                      <button onClick={() => { setDeleteTarget(r); setDeleteOpen(true); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13} /></button>
+                    <td className="py-2.5 px-3"><div className="flex items-center gap-1">
+                      <button onClick={() => openDetail(r)} title="Record vendor responses" className="px-2 py-0.5 rounded text-[10px] font-semibold text-[#00e676] bg-[#00e676]/10 hover:bg-[#00e676]/20 border border-[#00e676]/30">Bids</button>
+                      <button onClick={() => openEdit(r)} title="Edit RFQ" className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13} /></button>
+                      <button onClick={() => { setDeleteTarget(r); setDeleteOpen(true); }} title="Delete RFQ" className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13} /></button>
                     </div></td>
                   </tr>
                 );
@@ -545,7 +617,7 @@ export default function ProcurementRFQ() {
                           </select>
                         </div>
                       </td>
-                      <td className="py-1.5 px-3"><input type="number" value={it.qty} onChange={e => { const n = [...formLines]; n[idx] = {...n[idx], qty: Number(e.target.value)}; setFormLines(n); }} className="bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] w-[50px] focus:border-[#f5a623] focus:outline-none" /></td>
+                      <td className="py-1.5 px-3"><input type="number" value={it.qty} onChange={e => { const n = [...formLines]; n[idx] = {...n[idx], qty: Number(e.target.value)}; setFormLines(n); }} className="bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] w-[70px] focus:border-[#f5a623] focus:outline-none" /></td>
                        <td className="py-1.5 px-3"><select value={it.unit} onChange={e => { const n = [...formLines]; n[idx] = {...n[idx], unit: e.target.value}; setFormLines(n); }} className="bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] w-[60px] appearance-none focus:border-[#f5a623] focus:outline-none">{unitOptions.map(u => <option key={u} value={u}>{u}</option>)}</select></td>
                       <td className="py-1.5 px-3"><button onClick={() => { if (formLines.length > 1) setFormLines(p => p.filter((_, i) => i !== idx)); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d]"><XIcon size={11} /></button></td>
                     </tr>
@@ -555,7 +627,17 @@ export default function ProcurementRFQ() {
             </div>
             <button onClick={() => setFormLines(p => [...p, EMPTY_LINE()])} className="mt-2 text-[10px] text-[#f5a623] hover:underline flex items-center gap-1"><Plus size={11} /> Add Item</button>
           </div>
-          <DialogFooter><button onClick={() => setFormOpen(false)} className="vc-btn-ghost">Cancel</button><button onClick={saveForm} className="vc-btn-primary">{editTarget ? 'Update' : 'Create'}</button></DialogFooter>
+          <div className="mt-3 border-t border-[#252e3a] pt-3 text-[10px] text-[#5a6878] flex items-center gap-1.5">
+            <Users size={12} className="text-[#f5a623]" />
+            Vendor responses (prices &amp; lead times) are recorded in the RFQ detail &rarr; <span className="text-[#f5a623] font-semibold">Vendor Bids</span>. This form only sets up the RFQ and its line items.
+          </div>
+          <DialogFooter>
+            {editTarget && (
+              <button onClick={() => { setFormOpen(false); openDetail(editTarget); }} className="vc-btn-ghost flex items-center gap-1.5 sm:mr-auto"><Users size={13} /> Record Vendor Responses</button>
+            )}
+            <button onClick={() => setFormOpen(false)} className="vc-btn-ghost">Cancel</button>
+            <button onClick={saveForm} className="vc-btn-primary">{editTarget ? 'Update' : 'Create'}</button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -567,8 +649,31 @@ export default function ProcurementRFQ() {
               <div className="flex items-center justify-between">
                 <DialogTitle className="text-[#f5a623]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>{detailRfq.rfqNo} — {detailRfq.project}</DialogTitle>
                 <span className={'inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-semibold ' + (STATUS_STYLES[detailRfq.status] || '')}>{detailRfq.status}</span>
+                {detailRfq.status === 'Draft' && (
+                  <button onClick={async () => {
+                    const res = await fetch('/api/procurement/rfqs/' + detailRfq.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'Sent' }) });
+                    const json = await readJsonSafe(res);
+                    if (json.success) {
+                      const merged = mergeRfq(detailRfq, json.data);
+                      setRfqs(prev => prev.map(r => r.id === merged.id ? merged : r));
+                      setDetailRfq(merged);
+                      toast.success('RFQ marked as Sent');
+                    } else toast.error(json.error || 'Failed to update status');
+                  }} className="px-3 py-1 rounded-lg bg-[#00d4ff] text-[#0a0d12] text-[10px] font-bold hover:bg-[#00b8e6] transition-all">Mark as Sent</button>
+                )}
               </div>
             </DialogHeader>
+            {/* Tab Navigation — kept at the top so it is always visible */}
+            <div className="flex gap-0.5 border-b border-[#252e3a] mt-3">
+              <button onClick={() => setDetailTab('bids')}
+                className={'px-4 py-2 text-[11px] font-medium transition-all border-b-2 ' + (detailTab === 'bids' ? 'border-[#f5a623] text-[#f5a623]' : 'border-transparent text-[#5a6878] hover:text-[#e2e8f0]')}>
+                <Users size={13} className="inline mr-1.5" />Vendor Bids
+              </button>
+              <button onClick={() => setDetailTab('compare')}
+                className={'px-4 py-2 text-[11px] font-medium transition-all border-b-2 ' + (detailTab === 'compare' ? 'border-[#f5a623] text-[#f5a623]' : 'border-transparent text-[#5a6878] hover:text-[#e2e8f0]')}>
+                <BarChart3 size={13} className="inline mr-1.5" />Bid Comparison
+              </button>
+            </div>
             <div className="space-y-4 py-4">
               {/* RFQ Info */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -607,18 +712,6 @@ export default function ProcurementRFQ() {
                     })}
                   </div>
                 </div>
-              </div>
-
-              {/* Tab Navigation */}
-              <div className="flex gap-0.5 border-b border-[#252e3a]">
-                <button onClick={() => setDetailTab('bids')}
-                  className={'px-4 py-2 text-[11px] font-medium transition-all border-b-2 ' + (detailTab === 'bids' ? 'border-[#f5a623] text-[#f5a623]' : 'border-transparent text-[#5a6878] hover:text-[#e2e8f0]')}>
-                  <Users size={13} className="inline mr-1.5" />Vendor Bids
-                </button>
-                <button onClick={() => setDetailTab('compare')}
-                  className={'px-4 py-2 text-[11px] font-medium transition-all border-b-2 ' + (detailTab === 'compare' ? 'border-[#f5a623] text-[#f5a623]' : 'border-transparent text-[#5a6878] hover:text-[#e2e8f0]')}>
-                  <BarChart3 size={13} className="inline mr-1.5" />Bid Comparison
-                </button>
               </div>
 
               {/* Tab: Vendor Bids */}
@@ -670,7 +763,7 @@ export default function ProcurementRFQ() {
                                 <td className="py-2 px-3 text-center text-[#e2e8f0] font-mono font-medium">
                                   {bid ? formatINR(bid.unitPrice * li.qty) : '\u2014'}
                                 </td>
-                                <td className="py-2 px-3"><input type="number" value={bid?.leadTime ?? ''} onChange={e => updateBid(li.id, 'leadTime', Number(e.target.value))} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] text-center font-mono focus:border-[#f5a623] focus:outline-none" /></td>
+                                <td className="py-2 px-3"><input type="number" min="0" step="1" value={bid?.leadTime ?? ''} onChange={e => updateBid(li.id, 'leadTime', Number(e.target.value))} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] text-center font-mono focus:border-[#f5a623] focus:outline-none" /></td>
                                 <td className="py-2 px-3 text-center">
                                   <input type="checkbox" checked={bid?.compliant ?? false} onChange={e => updateBid(li.id, 'compliant', e.target.checked)} className="accent-[#f5a623]" />
                                 </td>
@@ -687,8 +780,8 @@ export default function ProcurementRFQ() {
                   {activeVendorTab && (
                     <div className="flex items-center justify-between mt-3">
                       <div className="flex gap-2">
-                        <button onClick={saveVendorBids} className="px-4 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#e8991a] transition-all">
-                          <CheckCircle size={13} /> Save {vendorName(activeVendorTab)} Bids
+                        <button onClick={saveVendorBids} disabled={savingVendorBids} className="px-4 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-bold flex items-center gap-1.5 hover:bg-[#e8991a] transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                          {savingVendorBids ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle size={13} />} {savingVendorBids ? 'Saving…' : `Save ${vendorName(activeVendorTab)} Bids`}
                         </button>
                       </div>
                       <div className="text-[11px] text-[#8899aa]">
@@ -736,9 +829,8 @@ export default function ProcurementRFQ() {
                                     const isRec = vid === recommendId;
                                     return (
                                       <td key={vid} className={'py-2 px-3 text-center font-mono ' + (isMin ? 'text-[#00e676] font-bold' : isRec ? 'text-[#e2e8f0]' : 'text-[#8899aa]')}>
-                                        {bid ? formatINR(bid.unitPrice) : '-'}
+                                        {bid ? formatINR(bid.unitPrice) : <span className="text-[#ff3d3d]">No bid</span>}
                                         {isMin && <Award size={10} className="inline ml-1 text-[#00e676]" />}
-                                        {!bid && <span className="text-[#ff3d3d]">No bid</span>}
                                       </td>
                                     );
                                   })}
@@ -803,6 +895,15 @@ export default function ProcurementRFQ() {
                   <div className="text-[14px] text-[#f5a623] font-bold" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>{poVendorId ? vendorName(poVendorId) : ''}</div>
                 </div>
                 <div className="bg-[#0a0d12] rounded-lg p-3 border border-[#1a2028]">
+                  <div className="text-[10px] text-[#5a6878] font-semibold uppercase tracking-wider mb-1">Destination Job *</div>
+                  <select value={poJobCode} onChange={e => setPoJobCode(e.target.value)}
+                    className="w-full bg-[#0d1117] border border-[#252e3a] rounded px-2 py-1.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none">
+                    <option value="">Select job…</option>
+                    {jobs.map(j => <option key={j.id} value={j.jobCode}>{j.jobCode}{j.description ? ` — ${j.description}` : ''}</option>)}
+                  </select>
+                  {jobs.length === 0 && <div className="text-[10px] text-[#ff3d3d] mt-1.5">No jobs configured — add one under Master Setup › Jobs before raising a PO.</div>}
+                </div>
+                <div className="bg-[#0a0d12] rounded-lg p-3 border border-[#1a2028]">
                   <div className="text-[10px] text-[#5a6878] font-semibold uppercase tracking-wider mb-2">Items</div>
                   {(detailRfq?.lineItems ?? []).map(li => {
                     const bid = (detailRfq?.bids ?? []).find(b => b.vendorId === poVendorId && b.lineItemId === li.id);
@@ -826,7 +927,7 @@ export default function ProcurementRFQ() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="vc-btn-ghost">Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmCreatePO} className="bg-[#00e676] hover:bg-[#00b85c] text-[#0f1318] rounded-lg font-semibold flex items-center gap-1.5"><CheckCircle size={14} /> Confirm &amp; Award</AlertDialogAction>
+            <AlertDialogAction onClick={confirmCreatePO} disabled={poCreating || !poJobCode} className="bg-[#00e676] hover:bg-[#00b85c] text-[#0f1318] rounded-lg font-semibold flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed">{poCreating ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle size={14} />} {poCreating ? 'Creating PO…' : 'Confirm & Award'}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

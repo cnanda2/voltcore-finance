@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { nextPrefixedCode } from '@/lib/auto-number'
+import { repairDanglingBids, remapDanglingBids } from '@/lib/rfq-bid-repair'
 
 export const dynamic = 'force-dynamic'
 
@@ -10,7 +11,7 @@ export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
     const records = await pdb.finRFQ.findMany({ include: INCLUDE, orderBy: { issueDate: 'desc' } })
-    return NextResponse.json({ success: true, data: records })
+    return NextResponse.json({ success: true, data: await repairDanglingBids(pdb, records) })
   } catch (error) {
     console.error('Error fetching RFQs:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch' }, { status: 500 })
@@ -32,7 +33,10 @@ export async function POST(request: NextRequest) {
     if (!data.responseDeadline) return NextResponse.json({ success: false, error: 'responseDeadline is required' }, { status: 400 })
     data.issueDate = new Date(data.issueDate)
     data.responseDeadline = new Date(data.responseDeadline)
+    if (data.responseDeadline < data.issueDate) return NextResponse.json({ success: false, error: 'Response deadline cannot be before the issue date' }, { status: 400 })
     if (Array.isArray(vendorIds)) data.vendorIds = vendorIds.map(Number).filter(Number.isFinite)
+    // An RFQ is created with vendors already invited, so it leaves Draft as Sent.
+    if (data.status === undefined) data.status = 'Sent'
     if (!data.rfqNo) {
       const year = new Date().getFullYear()
       data.rfqNo = await nextPrefixedCode(pdb, 'finRFQ', 'rfqNo', `RFQ-${year}-`, 3)
@@ -71,6 +75,10 @@ export async function PUT(request: NextRequest) {
       await pdb.finRFQLineItem.createMany({ data: lineItems.map((i: any) => ({ description: i.description ?? '', qty: Number(i.qty) || 0, unit: i.unit || 'Nos', rfqId: id })) })
     }
     if (bids) {
+      // Line items are recreated above, so re-link incoming bids to the live
+      // ids (in id order == payload order) before storing them.
+      const liveItems = await pdb.finRFQLineItem.findMany({ where: { rfqId: id }, select: { id: true }, orderBy: { id: 'asc' } })
+      remapDanglingBids(liveItems, bids)
       await pdb.finRFQBid.deleteMany({ where: { rfqId: id } })
       await pdb.finRFQBid.createMany({ data: bids.map((b: any) => ({ ...b, rfqId: id })) })
     }
