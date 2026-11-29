@@ -1162,6 +1162,7 @@ model AccountsPayable {
   party   FinParty?         @relation(fields: [partyId], references: [id], onDelete: SetNull)
   po      FinPurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
   taxCode FinTaxCode?       @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  lines   AccountsPayableLine[]
 
   @@index([billNo])
   @@index([vendor])
@@ -1171,6 +1172,27 @@ model AccountsPayable {
   @@index([partyId])
   @@index([poId])
   @@map("AccountsPayable")
+}
+
+model AccountsPayableLine {
+  id          Int      @id @default(autoincrement())
+  billId      Int
+  categoryId  Int?
+  itemCode    String?
+  description String?
+  glAccount   String?
+  quantity    Float    @default(1)
+  unitPrice   Float    @default(0)
+  createdAt   DateTime @default(now())
+
+  bill     AccountsPayable  @relation(fields: [billId], references: [id], onDelete: Cascade)
+  category FinItemCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  item     FinItem?         @relation(fields: [itemCode], references: [itemCode], onDelete: SetNull)
+
+  @@index([billId])
+  @@index([categoryId])
+  @@index([itemCode])
+  @@map("AccountsPayableLine")
 }
 
 model AccountsReceivable {
@@ -2433,6 +2455,7 @@ model FinItemCategory {
   updatedAt DateTime @updatedAt
 
   items FinItem[]
+  accountsPayableLines AccountsPayableLine[]
 
   @@map("FinItemCategory")
 }
@@ -2456,6 +2479,7 @@ model FinItem {
   updatedAt     DateTime @updatedAt
 
   category FinItemCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  accountsPayableLines AccountsPayableLine[]
 
   @@index([name])
   @@index([categoryId])

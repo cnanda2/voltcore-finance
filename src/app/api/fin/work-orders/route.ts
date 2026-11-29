@@ -47,10 +47,6 @@ async function validateWorkOrder(db: any, data: Record<string, any>) {
   if (site.customerId !== customerId) return { error: 'Selected customer does not own the selected site' } as const
   if (!job) return { error: 'Selected job was not found' } as const
   if (job.siteId !== siteId) return { error: 'Selected job does not belong to the selected site' } as const
-  for (const key of ['costCenter', 'department', 'projectManager']) {
-    if (!String(data[key] || '').trim()) return { error: `${key} is required` } as const
-  }
-
   for (const key of AMOUNT_FIELDS) {
     if (data[key] === undefined || data[key] === null || data[key] === '') continue
     const amount = Number(data[key])

@@ -73,9 +73,9 @@ const WO_IMPORT_FIELDS: ImportField[] = [
   { key: 'customerName', label: 'Customer Name', required: true },
   { key: 'siteCode', label: 'Site Code', required: true },
   { key: 'jobCode', label: 'Job Code', required: true },
-  { key: 'costCenter', label: 'Cost Center', required: true },
-  { key: 'department', label: 'Department', required: true },
-  { key: 'projectManager', label: 'Project Manager', required: true },
+  { key: 'costCenter', label: 'Cost Center' },
+  { key: 'department', label: 'Department' },
+  { key: 'projectManager', label: 'Project Manager' },
   { key: 'descriptionOfWork', label: 'Description of Work' },
   { key: 'orderInitiationDate', label: 'Order Initiation Date', type: 'date' },
   { key: 'orderCompletionDate', label: 'Order Completion Date', type: 'date' },
@@ -151,9 +151,6 @@ export default function FinWorkOrders() {
     customerId: (v) => (!v) ? 'Select a customer' : undefined,
     siteId: (v) => (!v) ? 'Select a site' : undefined,
     jobCode: required('Job Code'),
-    costCenter: required('Cost Center'),
-    department: required('Department'),
-    projectManager: required('Project Manager'),
   });
   const setField = <K extends keyof FormData>(key: K, value: FormData[K]) => { setForm(p => ({ ...p, [key]: value })); clearError(key); };
 
@@ -522,9 +519,9 @@ export default function FinWorkOrders() {
             <FormSection title="General Details" icon={FileText}>
               <div className="grid grid-cols-2 gap-3">
                 <div><label className={lbl}>Description of Work</label><input value={form.descriptionOfWork} onChange={e=>setField('descriptionOfWork', e.target.value)} className={inputCls} placeholder="Scope of work..."/></div>
-                <FormField label="Cost Center" required error={formErrors.costCenter}><input value={form.costCenter} onChange={e=>setField('costCenter', e.target.value)} className={inputCls}/></FormField>
-                <FormField label="Department" required error={formErrors.department}><input value={form.department} onChange={e=>setField('department', e.target.value)} className={inputCls}/></FormField>
-                <FormField label="Project Manager" required error={formErrors.projectManager}><input value={form.projectManager} onChange={e=>setField('projectManager', e.target.value)} className={inputCls}/></FormField>
+                <FormField label="Cost Center" error={formErrors.costCenter}><input value={form.costCenter} onChange={e=>setField('costCenter', e.target.value)} className={inputCls}/></FormField>
+                <FormField label="Department" error={formErrors.department}><input value={form.department} onChange={e=>setField('department', e.target.value)} className={inputCls}/></FormField>
+                <FormField label="Project Manager" error={formErrors.projectManager}><input value={form.projectManager} onChange={e=>setField('projectManager', e.target.value)} className={inputCls}/></FormField>
               </div>
             </FormSection>
 

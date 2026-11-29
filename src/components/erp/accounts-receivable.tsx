@@ -80,9 +80,9 @@ const AR_IMPORT_FIELDS: ImportField[] = [
   { key: 'jobCode', label: 'Job Code', required: true },
   { key: 'workOrderNo', label: 'Customer Work Order No' },
   { key: 'poNo', label: 'Legacy PO Reference' },
-  { key: 'costCenter', label: 'Cost Center', required: true },
-  { key: 'department', label: 'Department', required: true },
-  { key: 'projectManager', label: 'Project Manager', required: true },
+  { key: 'costCenter', label: 'Cost Center' },
+  { key: 'department', label: 'Department' },
+  { key: 'projectManager', label: 'Project Manager' },
   { key: 'amount', label: 'Amount', type: 'number' },
   { key: 'tax', label: 'Tax', type: 'number' },
   { key: 'totalAmount', label: 'Total Amount', type: 'number' },
@@ -172,9 +172,6 @@ export default function AccountsReceivable() {
     siteId: required('Site Code'),
     jobCode: required('Job Code'),
     workOrderNo: (value) => (!editTarget && !value) ? 'Customer Work Order is required' : undefined,
-    costCenter: required('Cost Center'),
-    department: required('Department'),
-    projectManager: required('Project Manager'),
   });
   const setField = <K extends keyof FormData>(key: K, value: FormData[K]) => { setForm(p => ({ ...p, [key]: value })); clearError(key); };
 
@@ -402,13 +399,13 @@ export default function AccountsReceivable() {
             </FormField>
           </div>
           <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-            <FormField label="Cost Center" required error={formErrors.costCenter}>
+            <FormField label="Cost Center" error={formErrors.costCenter}>
               <input value={form.costCenter} onChange={e => setField('costCenter', e.target.value)} placeholder="e.g. CC-SITE-001" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
             </FormField>
-            <FormField label="Department" required error={formErrors.department}>
+            <FormField label="Department" error={formErrors.department}>
               <input value={form.department} onChange={e => setField('department', e.target.value)} placeholder="e.g. Projects" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
             </FormField>
-            <FormField label="Project Manager" required error={formErrors.projectManager}>
+            <FormField label="Project Manager" error={formErrors.projectManager}>
               <input value={form.projectManager} onChange={e => setField('projectManager', e.target.value)} placeholder="Project manager" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
             </FormField>
           </div>

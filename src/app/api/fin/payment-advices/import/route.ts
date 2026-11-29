@@ -115,7 +115,7 @@ async function buildAdviceData(pdb: ReturnType<typeof getDbForRequest>, first: R
   }
 }
 
-const REQUIRED_KEYS = ['siteId', 'jobCode', 'poId', 'costCenter', 'department', 'projectManager'] as const
+const REQUIRED_KEYS = ['siteId', 'jobCode', 'poId'] as const
 function missingRequired(data: Record<string, unknown>): string[] {
   return REQUIRED_KEYS.filter(k => data[k] === undefined || data[k] === null || data[k] === '')
 }

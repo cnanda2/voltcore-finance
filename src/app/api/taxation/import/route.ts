@@ -15,7 +15,7 @@ export async function POST(request: NextRequest) {
 
     for (let i = 0; i < records.length; i++) {
       const r = records[i]
-      if (!r.taxType || !r.period || !r.siteCode || !r.jobCode || !r.poNo || !r.department || !r.projectManager) { skipped++; continue }
+      if (!r.taxType || !r.period || !r.siteCode || !r.jobCode || !r.poNo) { skipped++; continue }
       try {
         const data = {
           taxType: r.taxType, period: r.period, amount: Number(r.amount) || 0,

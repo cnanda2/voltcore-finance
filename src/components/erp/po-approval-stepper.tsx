@@ -85,7 +85,7 @@ export default function PoApprovalStepper() {
 
   const create = async () => {
     if (!form.vendorName || !form.description) { toast.error('Vendor and description required'); return; }
-    if (!form.siteId || !form.jobCode || !form.projectManager.trim()) { toast.error('Site, Job and Project Manager required'); return; }
+    if (!form.siteId || !form.jobCode) { toast.error('Site and Job are required'); return; }
     setSaving(true);
     try {
       const res = await fetch('/api/fin/purchase-orders', {
@@ -230,7 +230,7 @@ export default function PoApprovalStepper() {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <div><label className="block text-[10px] font-semibold text-[#5a6878] uppercase mb-1">PM *</label><input className={inpBox} value={form.projectManager} onChange={e => setForm(f => ({ ...f, projectManager: e.target.value }))} placeholder="Name" /></div>
+                <div><label className="block text-[10px] font-semibold text-[#5a6878] uppercase mb-1">PM</label><input className={inpBox} value={form.projectManager} onChange={e => setForm(f => ({ ...f, projectManager: e.target.value }))} placeholder="Name (optional)" /></div>
                 <div><label className="block text-[10px] font-semibold text-[#5a6878] uppercase mb-1">Amount</label><input type="number" className={inpBox} value={form.totalAmount} onChange={e => setForm(f => ({ ...f, totalAmount: Number(e.target.value) }))} /></div>
               </div>
             </div>

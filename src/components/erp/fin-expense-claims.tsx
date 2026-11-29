@@ -37,7 +37,7 @@ const EC_IMPORT_FIELDS: ImportField[] = [
   { key: 'expenseType', label: 'Expense Type', aliases: ['Type'] },
   { key: 'submittedBy', label: 'Submitted By' },
   { key: 'jobCode', label: 'Job Code' },
-  { key: 'costCenter', label: 'Cost Center', required: true },
+  { key: 'costCenter', label: 'Cost Center' },
   { key: 'department', label: 'Department' },
   { key: 'projectManager', label: 'Project Manager' },
   { key: 'billNo', label: 'Bill No' },

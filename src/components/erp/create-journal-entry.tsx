@@ -276,9 +276,6 @@ export default function CreateJournalEntry() {
     if (!siteId) return 'Site is required';
     if (!jobCode.trim()) return 'Job Code is required';
     if (!poNo.trim()) return 'Enter a PO number or NA';
-    if (!costCenter.trim()) return 'Cost Center is required';
-    if (!department.trim()) return 'Department is required';
-    if (!projectManager.trim()) return 'Project Manager is required';
     const active = lines.filter(l => l.debitAmount > 0 || l.creditAmount > 0);
     if (active.length === 0) return 'At least one line must have an amount';
     if (active.some(l => !l.account)) return 'Every line with an amount must have an account selected';
@@ -556,16 +553,16 @@ export default function CreateJournalEntry() {
                 <input type="text" value={poNo} onChange={e => setPoNo(e.target.value)} placeholder="Enter valid PO or NA" className={inputCls} />
               </div>
               <div>
-                <label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Cost Center *</label>
-                <input type="text" value={costCenter} onChange={e => setCostCenter(e.target.value)} placeholder="Required cost center" className={inputCls} />
+                <label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Cost Center</label>
+                <input type="text" value={costCenter} onChange={e => setCostCenter(e.target.value)} placeholder="Cost center (optional)" className={inputCls} />
               </div>
               <div>
-                <label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Department *</label>
+                <label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Department</label>
                 <input type="text" value={department} onChange={e => setDepartment(e.target.value)} placeholder="e.g. Electrical" className={inputCls} />
               </div>
               <div>
-                <label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Project Manager *</label>
-                <input type="text" value={projectManager} onChange={e => setProjectManager(e.target.value)} placeholder="Required project manager" className={inputCls} />
+                <label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Project Manager</label>
+                <input type="text" value={projectManager} onChange={e => setProjectManager(e.target.value)} placeholder="Project manager (optional)" className={inputCls} />
               </div>
             </div>
 

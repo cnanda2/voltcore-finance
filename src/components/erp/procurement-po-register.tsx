@@ -533,7 +533,7 @@ const [itemCategories, setItemCategories] = useState<ItemCategory[]>([]);
           </select>
           <select value={vendorFilter} onChange={e => setVendorFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none">
             <option value="All">All Vendors</option>
-            {vendorNames.map(v => <option key={v} value={v}>{v}</option>)}
+            {vendorNames.map((v, i) => <option key={`v-${i}-${v}`} value={v}>{v}</option>)}
           </select>
           <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none">
             <option value="All">All Status</option>
@@ -546,11 +546,11 @@ const [itemCategories, setItemCategories] = useState<ItemCategory[]>([]);
         </div>
         <div className="overflow-x-auto">
           <div className="max-h-[520px] overflow-y-auto">
-            <table className="w-full text-[11px]">
+            <table className="w-full min-w-max table-auto text-[11px]">
               <thead className="sticky top-0 z-10">
                 <tr className="bg-[#0f1318]">
                   {['PO#', 'Vendor', 'Site', 'Job', 'Total Value', 'Delivery Address', 'Required Date', 'Line Items', 'GRN Status', '3-Way Match', 'Status', 'Actions'].map(h =>
-                    <th key={h} className="text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">{h}</th>
+                    <th key={h} className="text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap">{h}</th>
                   )}
                 </tr>
               </thead>
@@ -559,23 +559,23 @@ const [itemCategories, setItemCategories] = useState<ItemCategory[]>([]);
                   const grn = grnStatus(r);
                   return (
                     <tr key={r.id} className="hover:bg-[#141920]">
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <button onClick={() => openDetail(r)} className="text-[#f5a623] font-mono hover:underline text-left">{r.poNo}</button>
                       </td>
-                      <td className="py-2.5 px-3 text-[#e2e8f0]">{r.vendor}</td>
-                      <td className="py-2.5 px-3 text-[#8899aa]">{r.projectShort}</td>
-                      <td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.jobCode || '—'}</td>
-                      <td className="py-2.5 px-3 text-[#e2e8f0] font-mono">{formatCurrency(r.totalValue)}</td>
-                      <td className="py-2.5 px-3 text-[#8899aa] max-w-[140px] truncate">{r.deliveryAddress}</td>
-                      <td className={`py-2.5 px-3 font-mono ${isOverdue(r.requiredDate) && r.status !== 'Completed' ? 'text-[#ff3d3d]' : 'text-[#8899aa]'}`}>{r.requiredDate}</td>
-                      <td className="py-2.5 px-3 text-[#8899aa]">{r.lineItems.length} items</td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 text-[#e2e8f0] whitespace-nowrap">{r.vendor}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] whitespace-nowrap">{r.projectShort}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] font-mono whitespace-nowrap">{r.jobCode || '—'}</td>
+                      <td className="py-2.5 px-3 text-[#e2e8f0] font-mono whitespace-nowrap">{formatCurrency(r.totalValue)}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] max-w-[140px] truncate" title={r.deliveryAddress}>{r.deliveryAddress}</td>
+                      <td className={`py-2.5 px-3 font-mono whitespace-nowrap ${isOverdue(r.requiredDate) && r.status !== 'Completed' ? 'text-[#ff3d3d]' : 'text-[#8899aa]'}`}>{r.requiredDate}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] whitespace-nowrap">{r.lineItems.length} items</td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           <span className={`w-1.5 h-1.5 rounded-full ${grn.dot}`} />
                           <span className={grn.color}>{grn.label}</span>
                         </div>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex items-center gap-1">
                           <span className={`w-3 h-3 rounded-full flex items-center justify-center ${r.poIssued ? 'bg-[#00e676] text-[#0f1318]' : 'bg-[#252e3a] text-[#5a6878]'}`} style={{ fontSize: 7 }}>{r.poIssued ? '✓' : '○'}</span>
                           <span className={`w-3 h-3 rounded-full flex items-center justify-center ${r.grnCompleted ? 'bg-[#00e676] text-[#0f1318]' : 'bg-[#252e3a] text-[#5a6878]'}`} style={{ fontSize: 7 }}>{r.grnCompleted ? '✓' : '○'}</span>
@@ -585,10 +585,10 @@ const [itemCategories, setItemCategories] = useState<ItemCategory[]>([]);
                           )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <span className={`vc-badge ${STATUS_STYLES[r.status]}`}>{r.status}</span>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 whitespace-nowrap">
                         <div className="flex gap-1">
                           <button onClick={() => handlePrint(r)} className="p-1 rounded text-[#5a6878] hover:text-[#f5a623] hover:bg-[#f5a623]/10"><Printer size={13} /></button>
                           <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13} /></button>
@@ -680,7 +680,7 @@ const [itemCategories, setItemCategories] = useState<ItemCategory[]>([]);
               <div className="text-right text-[10px] w-[240px]">
                 <div className="font-bold text-[12px] mb-1">Vendor:</div>
                 <select value={formVendor} onChange={e => setFormVendor(e.target.value)} className="w-full bg-transparent border-b border-dashed border-[#999] outline-none text-[11px] font-bold text-[#1a1a1a] text-right appearance-none">
-                  {formVendorOptions.map(v => <option key={v} value={v}>{v}</option>)}
+                  {formVendorOptions.map((v, i) => <option key={`fv-${i}-${v}`} value={v}>{v}</option>)}
                 </select>
               </div>
             </div>

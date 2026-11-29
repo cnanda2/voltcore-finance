@@ -11,8 +11,79 @@ function money(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100
 }
 
+interface APLineData {
+  categoryId: number | null
+  itemCode: string | null
+  description: string | null
+  glAccount: string | null
+  quantity: number
+  unitPrice: number
+}
+
+function normalizeApLines(value: unknown): { lines: APLineData[]; error?: string } {
+  if (value === undefined) return { lines: [] }
+  if (!Array.isArray(value)) return { lines: [], error: 'Invoice lines must be a list' }
+
+  const lines: APLineData[] = []
+  for (let i = 0; i < value.length; i++) {
+    const raw = value[i]
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      return { lines: [], error: `Invoice line ${i + 1} is invalid` }
+    }
+    const line = raw as Record<string, unknown>
+    const rawCategoryId = line.categoryId
+    const categoryId = rawCategoryId === undefined || rawCategoryId === null || rawCategoryId === ''
+      ? null
+      : Number(rawCategoryId)
+    if (categoryId !== null && (!Number.isInteger(categoryId) || categoryId <= 0)) {
+      return { lines: [], error: `Invoice line ${i + 1} has an invalid category` }
+    }
+
+    const quantity = line.quantity === undefined ? 1 : Number(line.quantity)
+    const unitPrice = line.unitPrice === undefined ? 0 : Number(line.unitPrice)
+    if (!Number.isFinite(quantity) || quantity < 0 || !Number.isFinite(unitPrice) || unitPrice < 0) {
+      return { lines: [], error: `Invoice line ${i + 1} has an invalid quantity or unit price` }
+    }
+
+    const itemCode = typeof line.itemCode === 'string' ? line.itemCode.trim() || null : null
+    const description = typeof line.description === 'string' ? line.description.trim() || null : null
+    const glAccount = typeof line.glAccount === 'string' ? line.glAccount.trim() || null : null
+    if (categoryId !== null || itemCode || description || glAccount || unitPrice > 0) {
+      lines.push({ categoryId, itemCode, description, glAccount, quantity, unitPrice })
+    }
+  }
+  return { lines }
+}
+
+async function validateApLineReferences(pdb: ReturnType<typeof getDbForRequest>, lines: APLineData[]) {
+  const categoryIds = [...new Set(lines.flatMap(line => line.categoryId === null ? [] : [line.categoryId]))]
+  const itemCodes = [...new Set(lines.flatMap(line => line.itemCode ? [line.itemCode] : []))]
+  const [categories, items] = await Promise.all([
+    categoryIds.length ? pdb.finItemCategory.findMany({ where: { id: { in: categoryIds } }, select: { id: true } }) : [],
+    itemCodes.length ? pdb.finItem.findMany({ where: { itemCode: { in: itemCodes } }, select: { itemCode: true, categoryId: true } }) : [],
+  ])
+  const categoryIdsFound = new Set(categories.map(category => category.id))
+  const itemsByCode = new Map<string, { itemCode: string; categoryId: number | null }>(
+    items.map(item => [item.itemCode, item] as const),
+  )
+
+  for (const [index, line] of lines.entries()) {
+    if (line.categoryId !== null && !categoryIdsFound.has(line.categoryId)) {
+      return `Invoice line ${index + 1} category was not found`
+    }
+    if (line.itemCode) {
+      const item = itemsByCode.get(line.itemCode)
+      if (!item) return `Invoice line ${index + 1} item code was not found`
+      if (line.categoryId !== null && item.categoryId !== line.categoryId) {
+        return `Invoice line ${index + 1} item does not belong to the selected category`
+      }
+    }
+  }
+  return null
+}
+
 async function validateApDimensions(pdb: any, body: Record<string, any>) {
-  const missing = ['siteId', 'jobCode', 'costCenter', 'department', 'projectManager']
+  const missing = ['siteId', 'jobCode']
     .filter(key => body[key] === undefined || body[key] === null || String(body[key]).trim() === '')
   if (missing.length) return { error: `Missing required fields: ${missing.join(', ')}` }
 
@@ -71,7 +142,10 @@ async function resolveApprovedTax(pdb: any, amount: number, taxCodeId: unknown) 
 export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
-    const records = await pdb.accountsPayable.findMany({ orderBy: { dueDate: 'asc' }, include: { site: true, taxCode: true, po: { select: { id: true, poNo: true } } } })
+    const records = await pdb.accountsPayable.findMany({
+      orderBy: { dueDate: 'asc' },
+      include: { site: true, taxCode: true, po: { select: { id: true, poNo: true } }, lines: { orderBy: { id: 'asc' } } },
+    })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
     console.error('Error fetching AP:', error)
@@ -86,18 +160,22 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'A valid supplier bill date is required' }, { status: 400 })
     }
     const pdb = getDbForRequest(request)
+    const lineResult = normalizeApLines(body.lines)
+    if (lineResult.error) return NextResponse.json({ success: false, error: lineResult.error }, { status: 400 })
+    const lineReferenceError = await validateApLineReferences(pdb, lineResult.lines)
+    if (lineReferenceError) return NextResponse.json({ success: false, error: lineReferenceError }, { status: 400 })
     const dimensions = await validateApDimensions(pdb, body)
     if ('error' in dimensions) return NextResponse.json({ success: false, error: dimensions.error }, { status: 400 })
     const { site } = dimensions
     const denied = await assertPermission(pdb, body.actor || '', 'AP_CREATE', { request, module: 'AP', siteCode: site?.siteCode ?? null })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to create AP bills' }, { status: 403 })
-    const { actor: _actor, ...createData } = body
+    const { actor: _actor, lines: _lines, ...createData } = body
     createData.siteId = site.id
     createData.jobCode = dimensions.jobCode
     createData.poId = dimensions.poId
-    createData.costCenter = String(createData.costCenter).trim()
-    createData.department = String(createData.department).trim()
-    createData.projectManager = String(createData.projectManager).trim()
+    createData.costCenter = String(createData.costCenter || '').trim() || null
+    createData.department = String(createData.department || '').trim() || null
+    createData.projectManager = String(createData.projectManager || '').trim() || null
     createData.createdBy = request.cookies.get('erp_user_email')?.value || body.actor || request.headers.get('x-actor-email') || null
     const amount = Number(createData.amount)
     if (!createData.taxCodeId && Number(createData.tax) > 0) {
@@ -122,8 +200,14 @@ export async function POST(request: NextRequest) {
     if (createData.dueDate) createData.dueDate = new Date(createData.dueDate)
     const record = await pdb.$transaction(async (tx: any) => {
       const created = createData.billNo
-        ? await tx.accountsPayable.create({ data: createData, include: { po: { select: { poNo: true } } } })
-        : await withCodeRetry(() => nextSeriesCode(tx, 'ap'), (billNo) => tx.accountsPayable.create({ data: { ...createData, billNo }, include: { po: { select: { poNo: true } } } }))
+        ? await tx.accountsPayable.create({
+            data: { ...createData, ...(lineResult.lines.length ? { lines: { create: lineResult.lines } } : {}) },
+            include: { po: { select: { poNo: true } }, lines: { orderBy: { id: 'asc' } } },
+          })
+        : await withCodeRetry(() => nextSeriesCode(tx, 'ap'), (billNo) => tx.accountsPayable.create({
+            data: { ...createData, billNo, ...(lineResult.lines.length ? { lines: { create: lineResult.lines } } : {}) },
+            include: { po: { select: { poNo: true } }, lines: { orderBy: { id: 'asc' } } },
+          }))
 
       await postJournalEntry(tx, {
         prefix: 'JE-AP',
@@ -177,7 +261,7 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json()
-    const { id, ...data } = body
+    const { id, lines: bodyLines, ...data } = body
     if (!id) return NextResponse.json({ success: false, error: 'id is required' }, { status: 400 })
     if (body.action === 'approve') {
       const pdb = getDbForRequest(request)
@@ -236,6 +320,14 @@ export async function PUT(request: NextRequest) {
     const pdb = getDbForRequest(request)
     const existing = await pdb.accountsPayable.findUnique({ where: { id: Number(id) } })
     if (!existing) return NextResponse.json({ success: false, error: 'AP bill not found' }, { status: 404 })
+    let lineData: APLineData[] | undefined
+    if (bodyLines !== undefined) {
+      const lineResult = normalizeApLines(bodyLines)
+      if (lineResult.error) return NextResponse.json({ success: false, error: lineResult.error }, { status: 400 })
+      const lineReferenceError = await validateApLineReferences(pdb, lineResult.lines)
+      if (lineReferenceError) return NextResponse.json({ success: false, error: lineReferenceError }, { status: 400 })
+      lineData = lineResult.lines
+    }
 
     // Check if AP bill has a posted journal entry — if so, require debit note/reversal instead
     const { hasPostedEntry, entry } = await checkPostedJournalEntry(pdb, existing.billNo)
@@ -257,9 +349,9 @@ export async function PUT(request: NextRequest) {
     updateData.siteId = site.id
     updateData.jobCode = dimensions.jobCode
     updateData.poId = dimensions.poId
-    updateData.costCenter = String(updateData.costCenter).trim()
-    updateData.department = String(updateData.department).trim()
-    updateData.projectManager = String(updateData.projectManager).trim()
+    updateData.costCenter = String(updateData.costCenter || '').trim() || null
+    updateData.department = String(updateData.department || '').trim() || null
+    updateData.projectManager = String(updateData.projectManager || '').trim() || null
     const before = await pdb.accountsPayable.findUnique({ where: { id }, select: { status: true } })
     const amount = Number(updateData.amount)
     if (!updateData.taxCodeId && Number(updateData.tax) > 0) {
@@ -282,7 +374,14 @@ export async function PUT(request: NextRequest) {
     })
     updateData.billDate = new Date(updateData.billDate)
     if (updateData.dueDate) updateData.dueDate = new Date(updateData.dueDate)
-    const record = await pdb.accountsPayable.update({ where: { id }, data: updateData })
+    const record = await pdb.accountsPayable.update({
+      where: { id },
+      data: {
+        ...updateData,
+        ...(lineData !== undefined ? { lines: { deleteMany: {}, create: lineData } } : {}),
+      },
+      include: { po: { select: { id: true, poNo: true } }, lines: { orderBy: { id: 'asc' } } },
+    })
     if (record.status === 'Paid' && before?.status !== 'Paid') {
       notifyFinance(pdb, {
         entityType: 'AccountsPayable',

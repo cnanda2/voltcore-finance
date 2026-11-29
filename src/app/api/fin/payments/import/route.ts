@@ -34,7 +34,7 @@ export async function POST(request: NextRequest) {
 
     for (let i = 0; i < records.length; i++) {
       const r = records[i]
-      if (!r.date || !r.amount || !r.bankAccountId || !r.siteCode || !r.jobCode || !r.poNo || !r.department || !r.projectManager) { skipped++; continue }
+      if (!r.date || !r.amount || !r.bankAccountId || !r.siteCode || !r.jobCode || !r.poNo) { skipped++; continue }
       try {
         const data = {
           bankAccountId: Number(r.bankAccountId),
@@ -46,9 +46,9 @@ export async function POST(request: NextRequest) {
           siteCode: r.siteCode,
           jobCode: r.jobCode,
           poNo: r.poNo,
-          costCenter: r.costCenter,
-          department: r.department,
-          projectManager: r.projectManager,
+          costCenter: r.costCenter || null,
+          department: r.department || null,
+          projectManager: r.projectManager || null,
         }
         await pdb.bankTransaction.create({ data }); created++
       } catch (e) { errors++; errorRows.push({ row: i + 1, message: (e as Error).message }) }

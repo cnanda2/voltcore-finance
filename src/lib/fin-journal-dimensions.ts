@@ -8,7 +8,7 @@ type JournalDimensionsInput = {
 }
 
 export async function validateJournalDimensions(db: any, input: JournalDimensionsInput) {
-  const missing = ['siteId', 'jobCode', 'poNo', 'costCenter', 'department', 'projectManager']
+  const missing = ['siteId', 'jobCode', 'poNo']
     .filter(key => input[key as keyof JournalDimensionsInput] === undefined
       || input[key as keyof JournalDimensionsInput] === null
       || String(input[key as keyof JournalDimensionsInput]).trim() === '')
@@ -40,8 +40,8 @@ export async function validateJournalDimensions(db: any, input: JournalDimension
     site,
     jobCode,
     poNo,
-    costCenter: String(input.costCenter).trim(),
-    department: String(input.department).trim(),
-    projectManager: String(input.projectManager).trim(),
+    costCenter: String(input.costCenter || '').trim() || null,
+    department: String(input.department || '').trim() || null,
+    projectManager: String(input.projectManager || '').trim() || null,
   } as const
 }

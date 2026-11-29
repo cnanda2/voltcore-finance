@@ -24,7 +24,7 @@ export async function POST(request: NextRequest) {
       const record = await pdb.bankAccount.create({ data: { ...data, type: accountType } })
       return NextResponse.json({ success: true, data: record }, { status: 201 })
     } else {
-      const missing = ['siteCode', 'jobCode', 'poNo', 'costCenter', 'department', 'projectManager'].filter(k => body[k] === undefined || body[k] === null || body[k] === '')
+      const missing = ['siteCode', 'jobCode', 'poNo'].filter(k => body[k] === undefined || body[k] === null || body[k] === '')
       if (missing.length) return NextResponse.json({ success: false, error: `Missing required fields: ${missing.join(', ')}` }, { status: 400 })
       const record = await pdb.bankTransaction.create({ data: { ...data, type: transactionType, transactionType: body.transactionType || null, siteCode: body.siteCode || null, jobCode: body.jobCode || null, poNo: body.poNo || null, costCenter: body.costCenter || null, department: body.department || null, projectManager: body.projectManager || null } })
       return NextResponse.json({ success: true, data: record }, { status: 201 })
@@ -45,7 +45,7 @@ export async function PUT(request: NextRequest) {
       const record = await pdb.bankAccount.update({ where: { id }, data: { ...data, type: accountType } })
       return NextResponse.json({ success: true, data: record })
     } else {
-      const missing = ['siteCode', 'jobCode', 'poNo', 'costCenter', 'department', 'projectManager'].filter(k => body[k] === undefined || body[k] === null || body[k] === '')
+      const missing = ['siteCode', 'jobCode', 'poNo'].filter(k => body[k] === undefined || body[k] === null || body[k] === '')
       if (missing.length) return NextResponse.json({ success: false, error: `Missing required fields: ${missing.join(', ')}` }, { status: 400 })
       const record = await pdb.bankTransaction.update({ where: { id }, data: { ...data, type: transactionType, transactionType: body.transactionType || null, siteCode: body.siteCode || null, jobCode: body.jobCode || null, poNo: body.poNo || null, costCenter: body.costCenter || null, department: body.department || null, projectManager: body.projectManager || null } })
       return NextResponse.json({ success: true, data: record })

@@ -81,7 +81,7 @@ export async function POST(request: NextRequest) {
 
     const pdb = getDbForRequest(request)
 
-    const missing = ['siteId', 'jobCode', 'poNo', 'costCenter', 'department', 'projectManager']
+    const missing = ['siteId', 'jobCode', 'poNo']
       .filter(k => body[k] === undefined || body[k] === null || body[k] === '')
     if (missing.length) {
       return NextResponse.json({ success: false, error: `Missing required fields: ${missing.join(', ')}` }, { status: 400 })

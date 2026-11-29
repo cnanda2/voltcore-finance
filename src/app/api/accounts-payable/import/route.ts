@@ -56,9 +56,6 @@ export async function POST(request: NextRequest) {
           !siteId && 'siteCode',
           !r.jobCode?.trim() && 'jobCode',
           !r.poNo?.trim() && !r.poId && 'poNo (or NA)',
-          !r.costCenter?.trim() && 'costCenter',
-          !r.department?.trim() && 'department',
-          !r.projectManager?.trim() && 'projectManager',
         ].filter(Boolean)
         if (missing.length) {
           errors++
@@ -105,9 +102,9 @@ export async function POST(request: NextRequest) {
           siteId,
           poId,
           jobCode: r.jobCode!.trim(),
-          costCenter: r.costCenter!.trim(),
-          department: r.department!.trim(),
-          projectManager: r.projectManager!.trim(),
+          costCenter: r.costCenter?.trim() || null,
+          department: r.department?.trim() || null,
+          projectManager: r.projectManager?.trim() || null,
           dueDate,
           status: r.status || 'Pending',
         }

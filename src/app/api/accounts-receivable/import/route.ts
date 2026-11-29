@@ -62,9 +62,6 @@ export async function POST(request: NextRequest) {
         const missing = [
           !siteId && 'siteCode',
           !r.jobCode?.trim() && 'jobCode',
-          !r.costCenter?.trim() && 'costCenter',
-          !r.department?.trim() && 'department',
-          !r.projectManager?.trim() && 'projectManager',
         ].filter(Boolean)
         if (missing.length) {
           errors++
@@ -105,9 +102,9 @@ export async function POST(request: NextRequest) {
           jobCode: r.jobCode!.trim(),
           ...(r.poNo?.trim() ? { poNo: r.poNo.trim() } : {}),
           ...(workOrder ? { workOrderNo: workOrder.workOrderNo, workOrderId: workOrder.id } : {}),
-          costCenter: r.costCenter!.trim(),
-          department: r.department!.trim(),
-          projectManager: r.projectManager!.trim(),
+          costCenter: r.costCenter?.trim() || null,
+          department: r.department?.trim() || null,
+          projectManager: r.projectManager?.trim() || null,
           dueDate,
           status: r.status || 'Pending',
         }

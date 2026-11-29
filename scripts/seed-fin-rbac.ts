@@ -25,7 +25,7 @@ const ROLES = [
   { code: 'SITE_MGR', name: 'Site Manager', level: 2, readOnly: false, color: '#00e676', desc: 'Approves site-level petty cash expense requests, scoped to their site(s)' },
   { code: 'DEPT_HEAD', name: 'Department Head', level: 3, readOnly: false, color: '#00d4ff', desc: 'Line approvals' },
   { code: 'FIN_EXEC', name: 'Finance Executive', level: 3, readOnly: false, color: '#00d4ff', desc: 'Finance check / site-level approvals' },
-  { code: 'FINANCE_MGR', name: 'Finance Head', level: 4, readOnly: false, color: '#00e676', desc: 'Final finance approval' },
+  { code: 'FINANCE_MGR', name: 'Finance Head', level: 4, readOnly: false, color: '#00e676', desc: 'Final finance authority: approves site petty cash, GL entries, expenses, and administers finance access control across all sites' },
   { code: 'DIRECTOR', name: 'Director', level: 5, readOnly: false, color: '#7c5cff', desc: 'Highest authority' },
   { code: 'AUDITOR', name: 'Auditor', level: 5, readOnly: true, color: '#ff3d3d', desc: 'Read-only compliance view' },
 ]
@@ -37,7 +37,7 @@ const ROLE_PERMISSIONS: Record<string, string[] | 'all'> = {
   // Site storekeeper: runs day-to-day Site Store ops (GRN/MRS/Issue/Returns/Tools/Gate Pass/Equipment/Scrap/Physical Verification).
   CUSTODIAN: ['PettyCash:CREATE', 'PettyCash:VIEW', 'PettyCash:EDIT', 'Purchase:VIEW', 'Inventory:VIEW', 'Inventory:CREATE', 'Inventory:EDIT', 'Inventory:DELETE', 'GL:VIEW', 'Reports:VIEW'],
   // Site Manager: approves the storekeeper's MRS requisitions (SOP approval workflow).
-  SITE_MGR: ['PettyCash:VIEW', 'PettyCash:APPROVE', 'Expenses:VIEW', 'Expenses:APPROVE', 'Purchase:VIEW', 'Inventory:VIEW', 'Inventory:APPROVE', 'Reports:VIEW'],
+  SITE_MGR: ['PettyCash:CREATE', 'PettyCash:VIEW', 'PettyCash:EDIT', 'PettyCash:APPROVE', 'Expenses:VIEW', 'Expenses:APPROVE', 'Purchase:VIEW', 'Inventory:VIEW', 'Inventory:APPROVE', 'Reports:VIEW'],
   DEPT_HEAD: ['Purchase:CREATE', 'Purchase:VIEW', 'Purchase:EDIT', 'Purchase:APPROVE', 'PettyCash:VIEW', 'Inventory:VIEW', 'Reports:VIEW'],
   FIN_EXEC: ['AP:CREATE', 'AP:VIEW', 'AP:EDIT', 'AR:CREATE', 'AR:VIEW', 'AR:EDIT', 'PettyCash:VIEW', 'PettyCash:APPROVE', 'Expenses:VIEW', 'Expenses:APPROVE', 'GL:VIEW', 'Purchase:VIEW', 'Inventory:VIEW', 'Reports:VIEW'],
   // Finance Head also administers Finance Access Control itself: manage the

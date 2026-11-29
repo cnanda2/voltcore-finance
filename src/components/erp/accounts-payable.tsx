@@ -21,6 +21,10 @@ interface APRecord {
   siteId: number | null; partyId: number | null; poId: number | null; jobCode: string | null;
   taxCodeId: number | null; itcEligible: boolean;
   costCenter: string | null; department: string | null; projectManager: string | null;
+  lines?: Array<{
+    id: number; categoryId: number | null; itemCode: string | null;
+    description: string | null; glAccount: string | null; quantity: number; unitPrice: number;
+  }>;
   site?: { name: string; siteCode: string } | null;
   po?: { id: number; poNo: string } | null;
 }
@@ -84,9 +88,9 @@ const AP_IMPORT_FIELDS: ImportField[] = [
   { key: 'siteCode', label: 'Site Code', required: true },
   { key: 'jobCode', label: 'Job Code', required: true },
   { key: 'poNo', label: 'PO Number (or NA)', required: true },
-  { key: 'costCenter', label: 'Cost Center', required: true },
-  { key: 'department', label: 'Department', required: true },
-  { key: 'projectManager', label: 'Project Manager', required: true },
+  { key: 'costCenter', label: 'Cost Center', required: false },
+  { key: 'department', label: 'Department', required: false },
+  { key: 'projectManager', label: 'Project Manager', required: false },
   { key: 'amount', label: 'Amount', type: 'number' },
   { key: 'tax', label: 'Tax', type: 'number' },
   { key: 'totalAmount', label: 'Total Amount', type: 'number' },
@@ -177,9 +181,9 @@ export default function AccountsPayable() {
     dueDate: required('Due Date'),
     siteId: required('Site Code'),
     jobCode: required('Job Code'),
-    costCenter: required('Cost Center'),
-    department: required('Department'),
-    projectManager: required('Project Manager'),
+    costCenter: () => '',
+    department: () => '',
+    projectManager: () => '',
   });
   const setField = <K extends keyof FormData>(key: K, value: FormData[K]) => { setForm(p => ({ ...p, [key]: value })); clearError(key); };
 
@@ -202,7 +206,18 @@ export default function AccountsPayable() {
     setEditTarget(r);
     setForm({ billNo: r.billNo, vendor: r.vendor, vendorCode: r.vendorCode || '', invoiceRef: r.invoiceRef || '', billDate: r.billDate?.split('T')[0] || '', dueDate: r.dueDate?.split('T')[0] || '', totalAmount: r.totalAmount, status: r.status, taxCodeId: r.taxCodeId ? String(r.taxCodeId) : '', description: r.description || '', poReference: '', siteId: r.siteId ? String(r.siteId) : '', partyId: r.partyId ? String(r.partyId) : '', poId: r.poId ? String(r.poId) : 'NA', jobCode: r.jobCode || '', costCenter: r.costCenter || '', department: r.department || '', projectManager: r.projectManager || '' });
     setFormErrors({});
-    setLines([{ id: 1, categoryId: '', itemCode: '', description: r.description || '', glAccount: '', costCenter: '', quantity: 1, unitPrice: r.amount }]);
+    setLines(r.lines?.length
+      ? r.lines.map(line => ({
+          id: line.id,
+          categoryId: line.categoryId === null ? '' : String(line.categoryId),
+          itemCode: line.itemCode || '',
+          description: line.description || '',
+          glAccount: line.glAccount || '',
+          costCenter: '',
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+        }))
+      : [{ id: 1, categoryId: '', itemCode: '', description: r.description || '', glAccount: '', costCenter: '', quantity: 1, unitPrice: r.amount }]);
     setView('form');
   };
 
@@ -261,6 +276,16 @@ export default function AccountsPayable() {
         costCenter: form.costCenter || null,
         department: form.department || null,
         projectManager: form.projectManager || null,
+        lines: lines
+          .filter(line => line.categoryId || line.itemCode || line.description.trim() || line.glAccount.trim() || line.unitPrice !== 0)
+          .map(line => ({
+            categoryId: line.categoryId ? Number(line.categoryId) : null,
+            itemCode: line.itemCode || null,
+            description: line.description.trim() || null,
+            glAccount: line.glAccount.trim() || null,
+            quantity: line.quantity,
+            unitPrice: line.unitPrice,
+          })),
         actor: getCurrentUserEmail(),
       };
       const body = editTarget ? { id: editTarget.id, ...common } : common;
@@ -381,7 +406,7 @@ export default function AccountsPayable() {
                 <FormField label="Vendor Name" required error={formErrors.vendor} hint="From Contractors Management master">
                   <select value={form.vendor} onChange={e => setField('vendor', e.target.value)} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none">
                     <option value="">Select contractor…</option>
-                    {vendorOptions.map(v => <option key={v.value} value={v.value}>{v.label}</option>)}
+                    {vendorOptions.map((v, i) => <option key={`v-${i}-${v.value}`} value={v.value}>{v.label}</option>)}
                   </select>
                 </FormField>
               </div>
@@ -423,17 +448,6 @@ export default function AccountsPayable() {
                     options={jobs.map(job => ({ value: job.jobCode, label: job.jobCode, sublabel: job.description || job.siteName || '' }))}
                     placeholder="— Select job —"
                   />
-                </FormField>
-              </div>
-              <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-                <FormField label="Cost Center" required error={formErrors.costCenter}>
-                  <input value={form.costCenter} onChange={e => setField('costCenter', e.target.value)} placeholder="e.g. CC-SITE-001" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
-                </FormField>
-                <FormField label="Department" required error={formErrors.department}>
-                  <input value={form.department} onChange={e => setField('department', e.target.value)} placeholder="e.g. Projects" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
-                </FormField>
-                <FormField label="Project Manager" required error={formErrors.projectManager}>
-                  <input value={form.projectManager} onChange={e => setField('projectManager', e.target.value)} placeholder="Project manager" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
                 </FormField>
               </div>
             </div>

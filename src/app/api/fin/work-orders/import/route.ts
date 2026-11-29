@@ -57,10 +57,6 @@ export async function POST(request: NextRequest) {
         if (!site || site.customerId !== customer.id) throw new Error('Site does not belong to the selected customer')
         const job = await db.finJob.findUnique({ where: { jobCode }, select: { siteId: true } })
         if (!job || job.siteId !== site.id) throw new Error('Job does not belong to the selected site')
-        for (const field of ['costCenter', 'department', 'projectManager']) {
-          if (!text(row[field])) throw new Error(`${field} is required`)
-        }
-
         const orderInitiationDate = parseDate(row.orderInitiationDate)
         const orderCompletionDate = parseDate(row.orderCompletionDate)
         if (row.orderInitiationDate && !orderInitiationDate) throw new Error('Order initiation date is invalid')

@@ -707,11 +707,22 @@ export default function ProcurementPR() {
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[975px] table-auto text-[11px]">
+            <colgroup>
+              <col className="w-[100px]" />
+              <col className="w-[90px]" />
+              <col className="w-auto" />
+              <col className="w-[200px]" />
+              <col className="w-[80px]" />
+              <col className="w-[140px]" />
+              <col className="w-[105px]" />
+              <col className="w-[150px]" />
+              <col className="w-[110px]" />
+            </colgroup>
             <thead>
               <tr className="bg-[#0a0d12]">
                 {['PR#', 'Date', 'Requester', 'Project / WBS', 'Items', 'Total Est. Cost', 'Required By', 'Status', ''].map(h => (
-                  <th key={h} className="text-left py-3 px-4 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">{h}</th>
+                  <th key={h} className="text-left py-3 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap">{h}</th>
                 ))}
               </tr>
             </thead>
@@ -727,22 +738,22 @@ export default function ProcurementPR() {
               ) : (
                 tc.pageItems.map(pr => (
                   <tr key={pr.id} className="hover:bg-[#141920] transition-colors group">
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3 whitespace-nowrap">
                       <button onClick={() => openDetail(pr)} className="text-[#f5a623] font-medium hover:underline text-[12px]">{pr.prNo}</button>
                     </td>
-                    <td className="py-3 px-4 text-[#5a6878] font-mono text-[10px]">{pr.date}</td>
-                    <td className="py-3 px-4 text-[#e2e8f0]">{pr.requester}</td>
-                    <td className="py-3 px-4 text-[#8899aa] max-w-[180px] truncate" title={pr.project}>{pr.project}</td>
-                    <td className="py-3 px-4 text-[#8899aa]">{pr.items.length} items</td>
-                    <td className="py-3 px-4 text-[#e2e8f0] font-medium font-mono">{formatINR(pr.totalEstCost)}</td>
-                    <td className="py-3 px-4 text-[#5a6878] font-mono text-[10px]">{pr.requiredBy}</td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3 text-[#5a6878] font-mono text-[10px] whitespace-nowrap">{pr.date}</td>
+                    <td className="py-3 px-3 text-[#e2e8f0] whitespace-nowrap" title={pr.requester}>{pr.requester}</td>
+                    <td className="py-3 px-3 text-[#8899aa] truncate" title={pr.project}>{pr.project}</td>
+                    <td className="py-3 px-3 text-[#8899aa] whitespace-nowrap">{pr.items.length} items</td>
+                    <td className="py-3 px-3 text-[#e2e8f0] font-medium font-mono whitespace-nowrap">{formatINR(pr.totalEstCost)}</td>
+                    <td className="py-3 px-3 text-[#5a6878] font-mono text-[10px] whitespace-nowrap">{pr.requiredBy}</td>
+                    <td className="py-3 px-3">
                       <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-semibold ${statusBadge(pr.status)}`}>
                         {statusIcon(pr.status)}
-                        {pr.status}
+                        <span className="truncate">{pr.status}</span>
                       </span>
                     </td>
-                    <td className="py-3 px-4">
+                    <td className="py-3 px-3">
                       <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                         <button onClick={() => { setDetailPR(pr); setEditLines(pr.items.map(it => ({ ...it }))); setDetailOpen(true); }}
                           className="p-1.5 rounded-md text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10 transition-all" title="Edit">
