@@ -64,7 +64,20 @@ export async function PUT(request: NextRequest) {
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to edit scrap entries' }, { status: 403 })
     const record = await pdb.finScrapEntry.update({
       where: { id: Number(id) },
-      data: { ...(data.disposalStatus !== undefined ? { disposalStatus: data.disposalStatus } : {}), ...(data.remarks !== undefined ? { remarks: data.remarks } : {}), ...(data.disposedTo !== undefined ? { disposedTo: data.disposedTo } : {}) },
+      data: {
+        ...(data.disposalStatus !== undefined ? { disposalStatus: data.disposalStatus } : {}),
+        ...(data.remarks !== undefined ? { remarks: data.remarks } : {}),
+        ...(data.disposedTo !== undefined ? { disposedTo: data.disposedTo } : {}),
+        ...(data.description !== undefined ? { description: data.description } : {}),
+        ...(data.scrapType !== undefined ? { scrapType: data.scrapType } : {}),
+        ...(data.location !== undefined ? { location: data.location } : {}),
+        ...(data.qty !== undefined ? { qty: Number(data.qty) } : {}),
+        ...(data.unit !== undefined ? { unit: data.unit } : {}),
+        ...(data.estimatedValue !== undefined ? { estimatedValue: Number(data.estimatedValue) } : {}),
+        ...(data.itemId !== undefined ? { itemId: data.itemId ? Number(data.itemId) : null } : {}),
+        ...(data.siteId !== undefined ? { siteId: Number(data.siteId) } : {}),
+        ...(data.jobId !== undefined ? { jobId: data.jobId ? Number(data.jobId) : null } : {}),
+      },
       include: INCLUDE,
     })
     return NextResponse.json({ success: true, data: record })

@@ -62,6 +62,12 @@ export async function PUT(request: NextRequest) {
       data: {
         ...(data.status !== undefined ? { status: data.status } : {}),
         ...(data.itemCode !== undefined ? { itemCode: data.itemCode } : {}),
+        ...(data.itemDescription !== undefined ? { itemDescription: data.itemDescription || null } : {}),
+        ...(data.qty !== undefined ? { qty: Number(data.qty) || 0 } : {}),
+        ...(data.vehicleNo !== undefined ? { vehicleNo: data.vehicleNo || null } : {}),
+        ...(data.driverName !== undefined ? { driverName: data.driverName || null } : {}),
+        ...(data.purpose !== undefined ? { purpose: data.purpose || null } : {}),
+        ...(data.authorizedBy !== undefined ? { authorizedBy: data.authorizedBy || null } : {}),
         ...(data.outwardGpNo !== undefined ? { outwardGpNo: data.outwardGpNo || null } : {}),
         ...(data.outwardDate !== undefined ? { outwardDate: data.outwardDate ? new Date(data.outwardDate) : null } : {}),
         ...(data.remarks !== undefined ? { remarks: data.remarks } : {}),

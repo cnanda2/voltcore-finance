@@ -5,10 +5,16 @@ import { createPortal } from 'react-dom';
 import {
   Warehouse, Plus, X, Loader2, RefreshCw, Truck, ClipboardList, PackageCheck, PackageX,
   Wrench, IdCard, Forklift, Recycle, ClipboardCheck, FileBarChart, Check, Ban, Trash2,
-  Package, Fuel, Flame, ListChecks,
+  Package, Fuel, Flame, ListChecks, Printer, Pencil,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCurrentUserEmail } from '@/lib/current-user';
+import { useCompanyProfile, type CompanyProfile } from '@/hooks/use-company-profile';
+import {
+  printGrn, printMrs, printIssue, printReturn, printGatePass, printPvSheet, printScrapSlip,
+  printStockIndex, printStockCard, printMonthlyReport,
+  printToolRow, printEquipmentRow, printDieselRegister, printGasRegister, printDailyIssueRegister,
+} from './store-print';
 
 // Every create/update goes through the Finance RBAC gate (INVENTORY_* permissions),
 // which checks this actor identity server-side — see /api/store/* + src/lib/fin-rbac.ts.
@@ -23,6 +29,12 @@ async function deleteRecord(url: string, id: number, label: string): Promise<boo
 
 function DeleteButton({ onClick }: { onClick: () => void }) {
   return <button onClick={onClick} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10" title="Delete"><Trash2 size={13} /></button>;
+}
+function EditButton({ onClick }: { onClick: () => void }) {
+  return <button onClick={onClick} className="p-1 rounded text-[#5a6878] hover:text-[#f5a623] hover:bg-[#f5a623]/10" title="Edit"><Pencil size={13} /></button>;
+}
+function PrintButton({ onClick, title = 'Print' }: { onClick: () => void; title?: string }) {
+  return <button onClick={onClick} className="p-1 rounded text-[#5a6878] hover:text-[#00e676] hover:bg-[#00e676]/10" title={title}><Printer size={13} /></button>;
 }
 
 // ── Shared lookups ──────────────────────────────────────────────────
@@ -44,6 +56,7 @@ function useLookups() {
   // Live stock position per item (opening/received/issued/closing) — used by
   // the MRS slip (Current Stock / Minimum Stock columns) and the Stock Register.
   const [stockIndex, setStockIndex] = useState<Record<string, { balance: number; reorderLevel: number; unit: string; belowMin: boolean }>>({});
+  const profile = useCompanyProfile();
   useEffect(() => {
     fetch('/api/fin/sites').then(r => r.json()).then(j => { if (j.success) setSites(j.data); }).catch(() => {});
     fetch('/api/fin/jobs').then(r => r.json()).then(j => { if (j.success) setJobs(j.data.map((x: any) => ({ id: x.id, jobCode: x.jobCode, description: x.description, siteId: x.siteId, projectName: x.project?.name ?? null }))); }).catch(() => {});
@@ -56,7 +69,7 @@ function useLookups() {
     }).catch((error) => { console.error('Failed to load departments:', error); toast.error('Failed to load departments'); });
     fetch('/api/store/stock-register').then(r => r.json()).then(j => { if (j.success) setStockIndex(Object.fromEntries(j.data.map((x: any) => [x.itemCode, { balance: x.balance, reorderLevel: x.reorderLevel, unit: x.unit, belowMin: x.belowMin }]))); }).catch(() => {});
   }, []);
-  return { sites, jobs, items, pos, vendors, departments, stockIndex };
+  return { sites, jobs, items, pos, vendors, departments, stockIndex, profile };
 }
 
 const inp = 'w-full bg-[#0d1117] border border-[#2e3a48] rounded-lg px-3 py-2 text-[12px] text-[#e2e8f0] outline-none focus:border-[#f5a623]/60 placeholder:text-[#5a6878]';
@@ -140,8 +153,10 @@ function GrnTab({ lookups }: { lookups: Lookups }) {
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<any | null>(null);
   const [saving, setSaving] = useState(false);
   const [f, setF] = useState({ siteId: '', jobId: '', poId: '', vendorName: '', dcNo: '', invoiceNo: '', status: 'Posted', remarks: '', timeOfReceipt: '', projectName: '', siteLocation: '', gateEntryNo: '', vehicleNo: '', lrDetails: '', storeLocation: 'Main Store', receivedBy: '' });
+  const [ef, setEf] = useState({ vendorName: '', dcNo: '', invoiceNo: '', timeOfReceipt: '', gateEntryNo: '', vehicleNo: '', lrDetails: '', storeLocation: '', receivedBy: '', remarks: '' });
   const [lines, setLines] = useState([{ itemId: '', qtyReceived: '', rate: '', materialCategory: 'CONSUMABLE ITEM', storageLocation: '', batchHeatNo: '', damageTransit: 'No', inspectionStatus: 'Accepted' }]);
   const [step, setStep] = useState(0);
 
@@ -169,6 +184,15 @@ function GrnTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); } finally { setSaving(false); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/grn', id, 'GRN')) await fetchData(); };
+  const openEdit = (r: any) => { setEf({ vendorName: r.vendorName || '', dcNo: r.dcNo || '', invoiceNo: r.invoiceNo || '', timeOfReceipt: r.timeOfReceipt || '', gateEntryNo: r.gateEntryNo || '', vehicleNo: r.vehicleNo || '', lrDetails: r.lrDetails || '', storeLocation: r.storeLocation || '', receivedBy: r.receivedBy || '', remarks: r.remarks || '' }); setEditTarget(r); };
+  const saveEdit = async () => {
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      const j = await fetch('/api/store/grn', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editTarget.id, ...ef, actor: getCurrentUserEmail() }) }).then(r => r.json());
+      if (j.success) { toast.success('GRN updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
 
   if (loading) return <Spinner />;
   return (
@@ -193,7 +217,7 @@ function GrnTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3 text-[#e2e8f0] font-mono">{fmt(r.lines?.reduce((s: number, l: any) => s + l.amount, 0) ?? 0)}</td>
                 <td className="py-2 px-3 text-[#8899aa]">{r.storeLocation || '—'}</td>
                 <td className="py-2 px-3"><Badge text={r.status} tone={r.status === 'Posted' ? 'ok' : r.status === 'Rejected' ? 'bad' : 'muted'} /></td>
-                <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                <td className="py-2 px-3"><div className="flex gap-1 items-center"><PrintButton onClick={() => printGrn(r, lookups.profile)} title="Print GRN slip" /><EditButton onClick={() => openEdit(r)} /><DeleteButton onClick={() => remove(r.id)} /></div></td>
               </tr>
             ))}
             {records.length === 0 && <tr><td colSpan={13} className="py-8 text-center text-[#5a6878]">No GRNs yet</td></tr>}
@@ -226,6 +250,24 @@ function GrnTab({ lookups }: { lookups: Lookups }) {
           )}
           {step === 1 && <GrnLinesEditor lines={lines} setLines={setLines} items={lookups.items} addLine={addLine} removeLine={removeLine} />}
           <WizardFooter step={step} totalSteps={2} onBack={() => setStep(0)} onNext={goNext} onCancel={() => setFormOpen(false)} onFinish={save} saving={saving} finishLabel="Post GRN" />
+        </Modal>
+      )}
+      {editTarget && (
+        <Modal title={`Edit GRN — ${editTarget.grnNo}`} onClose={() => setEditTarget(null)}>
+          <p className="text-[10px] text-[#5a6878] mb-3">Header fields only. Item lines cannot be changed on a posted GRN.</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className={lbl}>Vendor / Supplier</label><input className={inp} value={ef.vendorName} onChange={e => setEf({ ...ef, vendorName: e.target.value })} /></div>
+            <div><label className={lbl}>Challan No</label><input className={inp} value={ef.dcNo} onChange={e => setEf({ ...ef, dcNo: e.target.value })} /></div>
+            <div><label className={lbl}>Invoice No</label><input className={inp} value={ef.invoiceNo} onChange={e => setEf({ ...ef, invoiceNo: e.target.value })} /></div>
+            <div><label className={lbl}>Time of Receipt</label><input className={inp} value={ef.timeOfReceipt} onChange={e => setEf({ ...ef, timeOfReceipt: e.target.value })} /></div>
+            <div><label className={lbl}>Gate Entry No</label><input className={inp} value={ef.gateEntryNo} onChange={e => setEf({ ...ef, gateEntryNo: e.target.value })} /></div>
+            <div><label className={lbl}>Vehicle No</label><input className={inp} value={ef.vehicleNo} onChange={e => setEf({ ...ef, vehicleNo: e.target.value })} /></div>
+            <div><label className={lbl}>LR / Transporter</label><input className={inp} value={ef.lrDetails} onChange={e => setEf({ ...ef, lrDetails: e.target.value })} /></div>
+            <div><label className={lbl}>Store Location</label><select className={inp} value={ef.storeLocation} onChange={e => setEf({ ...ef, storeLocation: e.target.value })}>{['Main Store', 'PPEs Store', 'Power & Machine Store', 'Tools & Tackles Store'].map(s => <option key={s}>{s}</option>)}</select></div>
+            <div><label className={lbl}>Received By</label><input className={inp} value={ef.receivedBy} onChange={e => setEf({ ...ef, receivedBy: e.target.value })} /></div>
+            <div><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
         </Modal>
       )}
     </div>
@@ -319,6 +361,7 @@ function MrsTab({ lookups }: { lookups: Lookups }) {
                   <div className="flex gap-1.5 items-center">
                     {r.status === 'Pending' && <><button onClick={() => runAction(r.id, 'approve')} className="p-1 rounded text-[#5a6878] hover:text-[#00e676] hover:bg-[#00e676]/10" title="Approve"><Check size={13} /></button><button onClick={() => runAction(r.id, 'reject')} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10" title="Reject"><Ban size={13} /></button></>}
                     {r.status === 'Approved' && <button onClick={() => { setIssueForm({ issuedTo: '', contractorName: '', issuedBy: '', receiverSignature: '' }); setIssueTarget(r); }} className="px-2 py-1 rounded bg-[#f5a623]/15 text-[#f5a623] text-[10px] font-semibold hover:bg-[#f5a623]/25">Issue</button>}
+                    <PrintButton onClick={() => printMrs(r, lookups.profile, lookups.stockIndex)} title="Print MRS slip" />
                     {r.status !== 'Issued' && <DeleteButton onClick={() => remove(r.id)} />}
                   </div>
                 </td>
@@ -419,7 +462,7 @@ function ReturnsTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3 text-[#8899aa]">{r.receivedBy || '—'}</td>
                 <td className="py-2 px-3 text-[#8899aa]">{r.lines?.length ?? 0}</td>
                 <td className="py-2 px-3 text-[#5a6878]">{r.lines?.map((l: any) => l.condition).includes('Damaged') ? <Badge text="Has damaged items" tone="warn" /> : <Badge text="Good" tone="ok" />}</td>
-                <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                <td className="py-2 px-3"><div className="flex gap-1 items-center"><PrintButton onClick={() => printReturn(r, lookups.profile)} title="Print return note" /><DeleteButton onClick={() => remove(r.id)} /></div></td>
               </tr>
             ))}
             {records.length === 0 && <tr><td colSpan={10} className="py-8 text-center text-[#5a6878]">No returns yet</td></tr>}
@@ -457,10 +500,12 @@ function ToolsTab({ lookups }: { lookups: Lookups }) {
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<any | null>(null);
   const [issueTarget, setIssueTarget] = useState<any | null>(null);
   const [returnTarget, setReturnTarget] = useState<{ tool: any; log: any } | null>(null);
   const [saving, setSaving] = useState(false);
   const [f, setF] = useState({ name: '', category: '', siteId: '', calibrationDueDate: '', remarks: '' });
+  const [ef, setEf] = useState({ name: '', category: '', calibrationDueDate: '', remarks: '' });
   const [issuedTo, setIssuedTo] = useState('');
   const [returnCondition, setReturnCondition] = useState('Good');
 
@@ -487,6 +532,15 @@ function ToolsTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); } finally { setSaving(false); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/tools', id, 'tool')) await fetchData(); };
+  const openEdit = (r: any) => { setEf({ name: r.name || '', category: r.category || '', calibrationDueDate: r.calibrationDueDate ? String(r.calibrationDueDate).slice(0, 10) : '', remarks: r.remarks || '' }); setEditTarget(r); };
+  const saveEdit = async () => {
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      const j = await fetch('/api/store/tools', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editTarget.id, ...ef, actor: getCurrentUserEmail() }) }).then(r => r.json());
+      if (j.success) { toast.success('Tool updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
 
   const doIssue = async () => {
     if (!issueTarget || !issuedTo) { toast.error('Enter who the tool is issued to'); return; }
@@ -555,6 +609,8 @@ function ToolsTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3">
                   <div className="flex gap-1.5 items-center">
                     {r.status === 'Available' && <button onClick={() => setIssueTarget(r)} className="px-2 py-1 rounded bg-[#f5a623]/15 text-[#f5a623] text-[10px] font-semibold hover:bg-[#f5a623]/25">Issue</button>}
+                    <PrintButton onClick={() => printToolRow(r, lookups.profile)} title="Print tool card" />
+                    <EditButton onClick={() => openEdit(r)} />
                     {r.status !== 'Issued' && <DeleteButton onClick={() => remove(r.id)} />}
                   </div>
                 </td>
@@ -590,6 +646,17 @@ function ToolsTab({ lookups }: { lookups: Lookups }) {
           <ModalFooter onCancel={() => setReturnTarget(null)} onSave={doReturn} saving={saving} label="Confirm Return" />
         </Modal>
       )}
+      {editTarget && (
+        <Modal title={`Edit Tool — ${editTarget.toolCode}`} onClose={() => setEditTarget(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2"><label className={lbl}>Name *</label><input className={inp} value={ef.name} onChange={e => setEf({ ...ef, name: e.target.value })} /></div>
+            <div><label className={lbl}>Category</label><select className={inp} value={ef.category} onChange={e => setEf({ ...ef, category: e.target.value })}><option value="">— None —</option>{TOOL_CATEGORIES.map(c => <option key={c}>{c}</option>)}</select></div>
+            <div><label className={lbl}>Calibration Due</label><input type="date" className={inp} value={ef.calibrationDueDate} onChange={e => setEf({ ...ef, calibrationDueDate: e.target.value })} /></div>
+            <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
+        </Modal>
+      )}
     </div>
   );
 }
@@ -599,8 +666,10 @@ function GatePassTab({ lookups }: { lookups: Lookups }) {
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<any | null>(null);
   const [saving, setSaving] = useState(false);
   const [f, setF] = useState({ siteId: '', type: 'Outward', itemDescription: '', itemCode: '', qty: '', vehicleNo: '', driverName: '', purpose: '', authorizedBy: '', outwardGpNo: '', outwardDate: '', remarks: '' });
+  const [ef, setEf] = useState({ itemDescription: '', itemCode: '', qty: '', vehicleNo: '', driverName: '', purpose: '', authorizedBy: '', outwardGpNo: '', outwardDate: '', remarks: '' });
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -625,6 +694,15 @@ function GatePassTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/gate-pass', id, 'gate pass')) await fetchData(); };
+  const openEdit = (r: any) => { setEf({ itemDescription: r.itemDescription || '', itemCode: r.itemCode || '', qty: String(r.qty ?? ''), vehicleNo: r.vehicleNo || '', driverName: r.driverName || '', purpose: r.purpose || '', authorizedBy: r.authorizedBy || '', outwardGpNo: r.outwardGpNo || '', outwardDate: r.outwardDate ? String(r.outwardDate).slice(0, 10) : '', remarks: r.remarks || '' }); setEditTarget(r); };
+  const saveEdit = async () => {
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      const j = await fetch('/api/store/gate-pass', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editTarget.id, ...ef, qty: Number(ef.qty) || 0, actor: getCurrentUserEmail() }) }).then(r => r.json());
+      if (j.success) { toast.success('Gate pass updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
 
   if (loading) return <Spinner />;
   return (
@@ -653,6 +731,8 @@ function GatePassTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3">
                   <div className="flex gap-1.5 items-center">
                     {r.status === 'Open' && <button onClick={() => closeGatePass(r.id)} className="px-2 py-1 rounded bg-[#5a6878]/15 text-[#8899aa] text-[10px] font-semibold hover:bg-[#5a6878]/25">Close</button>}
+                    <PrintButton onClick={() => printGatePass(r, lookups.profile)} title="Print gate pass" />
+                    <EditButton onClick={() => openEdit(r)} />
                     <DeleteButton onClick={() => remove(r.id)} />
                   </div>
                 </td>
@@ -683,6 +763,23 @@ function GatePassTab({ lookups }: { lookups: Lookups }) {
           <ModalFooter onCancel={() => setFormOpen(false)} onSave={save} saving={saving} label="Create Gate Pass" />
         </Modal>
       )}
+      {editTarget && (
+        <Modal title={`Edit Gate Pass — ${editTarget.gatePassNo}`} onClose={() => setEditTarget(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2"><label className={lbl}>Material / Item Description *</label><input className={inp} value={ef.itemDescription} onChange={e => setEf({ ...ef, itemDescription: e.target.value })} /></div>
+            <div><label className={lbl}>Item Code</label><select className={inp + ' appearance-none'} value={ef.itemCode} onChange={e => setEf({ ...ef, itemCode: e.target.value })}><option value="">— None —</option>{lookups.items.map(i => <option key={i.id} value={i.sku}>{i.sku} — {i.name}</option>)}</select></div>
+            <div><label className={lbl}>Qty</label><input type="number" className={inp} value={ef.qty} onChange={e => setEf({ ...ef, qty: e.target.value })} /></div>
+            <div><label className={lbl}>Vehicle No</label><input className={inp} value={ef.vehicleNo} onChange={e => setEf({ ...ef, vehicleNo: e.target.value })} /></div>
+            <div><label className={lbl}>Driver Name</label><input className={inp} value={ef.driverName} onChange={e => setEf({ ...ef, driverName: e.target.value })} /></div>
+            <div><label className={lbl}>Authorized By</label><input className={inp} value={ef.authorizedBy} onChange={e => setEf({ ...ef, authorizedBy: e.target.value })} /></div>
+            <div className="col-span-2"><label className={lbl}>Purpose</label><input className={inp} value={ef.purpose} onChange={e => setEf({ ...ef, purpose: e.target.value })} /></div>
+            <div><label className={lbl}>Outward GP No</label><input className={inp} value={ef.outwardGpNo} onChange={e => setEf({ ...ef, outwardGpNo: e.target.value })} /></div>
+            <div><label className={lbl}>Outward Date</label><input type="date" className={inp} value={ef.outwardDate} onChange={e => setEf({ ...ef, outwardDate: e.target.value })} /></div>
+            <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
+        </Modal>
+      )}
     </div>
   );
 }
@@ -692,8 +789,10 @@ function EquipmentTab({ lookups }: { lookups: Lookups }) {
   const [records, setRecords] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<any | null>(null);
   const [saving, setSaving] = useState(false);
   const [f, setF] = useState({ name: '', type: '', siteId: '', operatorName: '', make: '', srNo: '', capacity: '', location: '', validityDate: '', lastService: '', nextService: '', remarks: '' });
+  const [ef, setEf] = useState({ name: '', type: '', siteId: '', operatorName: '', make: '', srNo: '', capacity: '', location: '', validityDate: '', lastService: '', nextService: '', remarks: '' });
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -712,6 +811,15 @@ function EquipmentTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); } finally { setSaving(false); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/equipment', id, 'equipment')) await fetchData(); };
+  const openEdit = (r: any) => { setEf({ name: r.name || '', type: r.type || '', siteId: String(r.siteId || ''), operatorName: r.operatorName || '', make: r.make || '', srNo: r.srNo || '', capacity: r.capacity || '', location: r.location || '', validityDate: r.validityDate ? String(r.validityDate).slice(0, 10) : '', lastService: r.lastService ? String(r.lastService).slice(0, 10) : '', nextService: r.nextService ? String(r.nextService).slice(0, 10) : '', remarks: r.remarks || '' }); setEditTarget(r); };
+  const saveEdit = async () => {
+    if (!editTarget) return;
+    setSaving(true);
+    try {
+      const j = await fetch('/api/store/equipment', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editTarget.id, ...ef, siteId: ef.siteId ? Number(ef.siteId) : undefined, actor: getCurrentUserEmail() }) }).then(r => r.json());
+      if (j.success) { toast.success('Equipment updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
 
   if (loading) return <Spinner />;
   return (
@@ -736,7 +844,7 @@ function EquipmentTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3 text-[#8899aa] font-mono">{r.nextService ? String(r.nextService).split('T')[0] : '—'}</td>
                 <td className="py-2 px-3 text-[#8899aa]">{r.operatorName || '—'}</td>
                 <td className="py-2 px-3"><Badge text={r.status} tone={r.status === 'Active' ? 'ok' : r.status === 'Under Maintenance' ? 'warn' : 'muted'} /></td>
-                <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                <td className="py-2 px-3"><div className="flex gap-1 items-center"><PrintButton onClick={() => printEquipmentRow(r, lookups.profile)} title="Print equipment card" /><EditButton onClick={() => openEdit(r)} /><DeleteButton onClick={() => remove(r.id)} /></div></td>
               </tr>
             ))}
             {records.length === 0 && <tr><td colSpan={13} className="py-8 text-center text-[#5a6878]">No equipment registered yet</td></tr>}
@@ -783,6 +891,25 @@ function EquipmentTab({ lookups }: { lookups: Lookups }) {
           <ModalFooter onCancel={() => setFormOpen(false)} onSave={save} saving={saving} label="Register Equipment" />
         </Modal>
       )}
+      {editTarget && (
+        <Modal title={`Edit Equipment — ${editTarget.equipmentCode}`} onClose={() => setEditTarget(null)} wide>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="col-span-2"><label className={lbl}>Equipment Name *</label><input className={inp} value={ef.name} onChange={e => setEf({ ...ef, name: e.target.value })} /></div>
+            <div><label className={lbl}>Make</label><input className={inp} value={ef.make} onChange={e => setEf({ ...ef, make: e.target.value })} /></div>
+            <div><label className={lbl}>Sr. No</label><input className={inp} value={ef.srNo} onChange={e => setEf({ ...ef, srNo: e.target.value })} /></div>
+            <div><label className={lbl}>Capacity</label><input className={inp} value={ef.capacity} onChange={e => setEf({ ...ef, capacity: e.target.value })} /></div>
+            <div><label className={lbl}>Type</label><input className={inp} value={ef.type} onChange={e => setEf({ ...ef, type: e.target.value })} /></div>
+            <div><label className={lbl}>Location</label><input className={inp} value={ef.location} onChange={e => setEf({ ...ef, location: e.target.value })} /></div>
+            <div><label className={lbl}>Site</label><select className={inp} value={ef.siteId} onChange={e => setEf({ ...ef, siteId: e.target.value })}><option value="">— Select —</option>{lookups.sites.map(s => <option key={s.id} value={s.id}>{s.siteCode} — {s.name}</option>)}</select></div>
+            <div className="col-span-2"><label className={lbl}>Operator</label><input className={inp} value={ef.operatorName} onChange={e => setEf({ ...ef, operatorName: e.target.value })} /></div>
+            <div><label className={lbl}>Validity</label><input type="date" className={inp} value={ef.validityDate} onChange={e => setEf({ ...ef, validityDate: e.target.value })} /></div>
+            <div><label className={lbl}>Last Service</label><input type="date" className={inp} value={ef.lastService} onChange={e => setEf({ ...ef, lastService: e.target.value })} /></div>
+            <div><label className={lbl}>Next Service</label><input type="date" className={inp} value={ef.nextService} onChange={e => setEf({ ...ef, nextService: e.target.value })} /></div>
+            <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
+        </Modal>
+      )}
     </div>
   );
 }
@@ -796,6 +923,8 @@ function ScrapTab({ lookups }: { lookups: Lookups }) {
   const [f, setF] = useState({ siteId: '', jobId: '', itemId: '', description: '', qty: '', unit: 'Nos', estimatedValue: '', scrapType: 'Scrap', location: '' });
   const [disposing, setDisposing] = useState<number | null>(null);
   const [disposedTo, setDisposedTo] = useState('');
+  const [editTarget, setEditTarget] = useState<any | null>(null);
+  const [ef, setEf] = useState({ siteId: '', jobId: '', itemId: '', description: '', qty: '', unit: 'Nos', estimatedValue: '', scrapType: 'Scrap', location: '', disposalStatus: '', disposedTo: '', remarks: '' });
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -821,6 +950,19 @@ function ScrapTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/scrap', id, 'scrap entry')) await fetchData(); };
+  const openEdit = (r: any) => {
+    setEf({ siteId: String(r.siteId || ''), jobId: String(r.jobId || ''), itemId: String(r.itemId || ''), description: r.description || '', qty: String(r.qty || ''), unit: r.unit || 'Nos', estimatedValue: String(r.estimatedValue || ''), scrapType: r.scrapType || 'Scrap', location: r.location || '', disposalStatus: r.disposalStatus || 'Pending', disposedTo: r.disposedTo || '', remarks: r.remarks || '' });
+    setEditTarget(r);
+  };
+  const saveEdit = async () => {
+    if (!ef.siteId || !ef.description || !(Number(ef.qty) > 0)) { toast.error('Site, description and qty are required'); return; }
+    setSaving(true);
+    try {
+      const body = { id: editTarget.id, ...ef, siteId: Number(ef.siteId), jobId: ef.jobId ? Number(ef.jobId) : null, itemId: ef.itemId ? Number(ef.itemId) : null, qty: Number(ef.qty), estimatedValue: Number(ef.estimatedValue) || 0, actor: getCurrentUserEmail() };
+      const j = await fetch('/api/store/scrap', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+      if (j.success) { toast.success('Scrap entry updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
 
   if (loading) return <Spinner />;
   return (
@@ -846,6 +988,8 @@ function ScrapTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3">
                   <div className="flex gap-1.5 items-center">
                     {r.disposalStatus === 'Pending' && <button onClick={() => { setDisposing(r.id); setDisposedTo(''); }} className="px-2 py-1 rounded bg-[#5a6878]/15 text-[#8899aa] text-[10px] font-semibold hover:bg-[#5a6878]/25">Mark Disposed</button>}
+                    <PrintButton onClick={() => printScrapSlip(r, lookups.profile)} />
+                    <EditButton onClick={() => openEdit(r)} />
                     <DeleteButton onClick={() => remove(r.id)} />
                   </div>
                 </td>
@@ -876,6 +1020,24 @@ function ScrapTab({ lookups }: { lookups: Lookups }) {
         <Modal title="Mark as Disposed/Sold" onClose={() => setDisposing(null)}>
           <div><label className={lbl}>Disposed To</label><input autoFocus className={inp} value={disposedTo} onChange={e => setDisposedTo(e.target.value)} placeholder="e.g. Vendor name / scrap dealer / site disposal" /></div>
           <ModalFooter onCancel={() => setDisposing(null)} onSave={() => markDisposed(disposing)} saving={saving} label="Confirm Disposed" />
+        </Modal>
+      )}
+      {editTarget && (
+        <Modal title={`Edit Scrap Entry — ${editTarget.scrapNo}`} onClose={() => setEditTarget(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className={lbl}>Site *</label><select className={inp} value={ef.siteId} onChange={e => setEf({ ...ef, siteId: e.target.value })}><option value="">— Select —</option>{lookups.sites.map(s => <option key={s.id} value={s.id}>{s.siteCode} — {s.name}</option>)}</select></div>
+            <div><label className={lbl}>Job</label><select className={inp} value={ef.jobId} onChange={e => setEf({ ...ef, jobId: e.target.value })}><option value="">— None —</option>{lookups.jobs.filter(j => !ef.siteId || j.siteId === Number(ef.siteId)).map(j => <option key={j.id} value={j.id}>{j.jobCode}{j.description ? ' — ' + j.description : ''}</option>)}</select></div>
+            <div className="col-span-2"><label className={lbl}>Description *</label><input className={inp} value={ef.description} onChange={e => setEf({ ...ef, description: e.target.value })} /></div>
+            <div><label className={lbl}>Type</label><select className={inp + ' appearance-none'} value={ef.scrapType} onChange={e => setEf({ ...ef, scrapType: e.target.value })}>{['Scrap', 'Damaged', 'Lost'].map(t => <option key={t}>{t}</option>)}</select></div>
+            <div><label className={lbl}>Location</label><input className={inp} value={ef.location} onChange={e => setEf({ ...ef, location: e.target.value })} /></div>
+            <div><label className={lbl}>Related Item</label><select className={inp} value={ef.itemId} onChange={e => setEf({ ...ef, itemId: e.target.value })}><option value="">— None —</option>{lookups.items.map(i => <option key={i.id} value={i.id}>{i.sku} — {i.name}</option>)}</select></div>
+            <div className="grid grid-cols-2 gap-2"><div><label className={lbl}>Qty</label><input type="number" className={inp} value={ef.qty} onChange={e => setEf({ ...ef, qty: e.target.value })} /></div><div><label className={lbl}>Unit</label><input className={inp} value={ef.unit} onChange={e => setEf({ ...ef, unit: e.target.value })} /></div></div>
+            <div><label className={lbl}>Estimated Value (₹)</label><input type="number" className={inp} value={ef.estimatedValue} onChange={e => setEf({ ...ef, estimatedValue: e.target.value })} /></div>
+            <div><label className={lbl}>Disposal Status</label><select className={inp + ' appearance-none'} value={ef.disposalStatus} onChange={e => setEf({ ...ef, disposalStatus: e.target.value })}>{['Pending', 'Disposed', 'Sold'].map(s => <option key={s}>{s}</option>)}</select></div>
+            <div><label className={lbl}>Disposed To</label><input className={inp} value={ef.disposedTo} onChange={e => setEf({ ...ef, disposedTo: e.target.value })} placeholder="Vendor / dealer" /></div>
+            <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
         </Modal>
       )}
     </div>
@@ -937,7 +1099,7 @@ function PvTab({ lookups }: { lookups: Lookups }) {
                   <td className="py-2 px-3 text-[#8899aa]">{r.verifiedBy || '—'}</td>
                   <td className="py-2 px-3 text-[#8899aa]">{r.lines?.length ?? 0}</td>
                   <td className="py-2 px-3">{varCount > 0 ? <Badge text={`${varCount} variance(s)`} tone="warn" /> : <Badge text="Matched" tone="ok" />}</td>
-                  <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                  <td className="py-2 px-3"><div className="flex gap-1.5 items-center"><PrintButton onClick={() => printPvSheet(r, lookups.profile)} /><DeleteButton onClick={() => remove(r.id)} /></div></td>
                 </tr>
               );
             })}
@@ -1010,6 +1172,8 @@ function StockRegisterTab({ lookups }: { lookups: Lookups }) {
           {index.map(i => <option key={i.itemCode} value={i.itemCode}>{i.itemCode} — {i.itemName}</option>)}
         </select>
         <button onClick={loadIndex} className="p-1.5 text-[#5a6878] hover:text-[#e2e8f0]" title="Refresh"><RefreshCw size={14} /></button>
+        {!selected && index.length > 0 && <button onClick={() => printStockIndex(index, lookups.profile)} className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-[#00e676] border border-[#00e676]/30 rounded-lg hover:bg-[#00e676]/10"><Printer size={12} /> Print Index</button>}
+        {selected && data && <button onClick={() => printStockCard(data, lookups.profile)} className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-[#00e676] border border-[#00e676]/30 rounded-lg hover:bg-[#00e676]/10"><Printer size={12} /> Print Card</button>}
       </div>
 
       {lowStock.length > 0 && (
@@ -1096,6 +1260,8 @@ function DieselTab({ lookups }: { lookups: Lookups }) {
   const [formOpen, setFormOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [f, setF] = useState({ logDate: new Date().toISOString().split('T')[0], vehicle: '', siteId: '', opening: '', received: '', consumed: '', operatorName: '', remarks: '' });
+  const [editTarget, setEditTarget] = useState<any | null>(null);
+  const [ef, setEf] = useState({ logDate: '', vehicle: '', siteId: '', opening: '', received: '', consumed: '', operatorName: '', remarks: '' });
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -1105,6 +1271,7 @@ function DieselTab({ lookups }: { lookups: Lookups }) {
   useEffect(() => { fetchData(); }, [fetchData]);
 
   const closing = (Number(f.opening) || 0) + (Number(f.received) || 0) - (Number(f.consumed) || 0);
+  const editClosing = (Number(ef.opening) || 0) + (Number(ef.received) || 0) - (Number(ef.consumed) || 0);
 
   const openNew = () => { setF({ logDate: new Date().toISOString().split('T')[0], vehicle: '', siteId: '', opening: '', received: '', consumed: '', operatorName: '', remarks: '' }); setFormOpen(true); };
   const save = async () => {
@@ -1116,11 +1283,24 @@ function DieselTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); } finally { setSaving(false); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/diesel', id, 'diesel log entry')) await fetchData(); };
+  const openEdit = (r: any) => {
+    setEf({ logDate: r.logDate?.split('T')[0] || '', vehicle: r.vehicle || '', siteId: String(r.siteId || ''), opening: String(r.opening ?? ''), received: String(r.received ?? ''), consumed: String(r.consumed ?? ''), operatorName: r.operatorName || '', remarks: r.remarks || '' });
+    setEditTarget(r);
+  };
+  const saveEdit = async () => {
+    if (!ef.siteId || !ef.logDate || !ef.vehicle.trim()) { toast.error('Site, Date and Vehicle are required'); return; }
+    setSaving(true);
+    try {
+      const j = await fetch('/api/store/diesel', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editTarget.id, ...ef, siteId: Number(ef.siteId), opening: Number(ef.opening) || 0, received: Number(ef.received) || 0, consumed: Number(ef.consumed) || 0, actor: getCurrentUserEmail() }) }).then(r => r.json());
+      if (j.success) { toast.success('Diesel log updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
+  const siteName = (id: number) => lookups.sites.find(s => s.id === id)?.name ?? '';
 
   if (loading) return <Spinner />;
   return (
     <div>
-      <TableHeader title="Diesel Register" count={records.length} onNew={openNew} newLabel="New Entry" />
+      <TableHeader title="Diesel Register" count={records.length} onNew={openNew} newLabel="New Entry" onPrint={() => printDieselRegister(records, siteName(records[0]?.siteId), lookups.profile)} />
       <div className="bg-[#161c24] border border-[#252e3a] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
         <table className="w-full text-[11px]">
@@ -1137,7 +1317,7 @@ function DieselTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3 text-[#e2e8f0] font-mono font-bold">{r.closing}</td>
                 <td className="py-2 px-3 text-[#8899aa]">{r.operatorName || '—'}</td>
                 <td className="py-2 px-3 text-[#5a6878] max-w-[160px] truncate">{r.remarks || '—'}</td>
-                <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                <td className="py-2 px-3"><div className="flex gap-1.5 items-center"><PrintButton onClick={() => printDieselRegister([r], siteName(r.siteId), lookups.profile)} /><EditButton onClick={() => openEdit(r)} /><DeleteButton onClick={() => remove(r.id)} /></div></td>
               </tr>
             ))}
             {records.length === 0 && <tr><td colSpan={10} className="py-8 text-center text-[#5a6878]">No diesel entries yet</td></tr>}
@@ -1162,6 +1342,22 @@ function DieselTab({ lookups }: { lookups: Lookups }) {
           <ModalFooter onCancel={() => setFormOpen(false)} onSave={save} saving={saving} label="Save Entry" />
         </Modal>
       )}
+      {editTarget && (
+        <Modal title={`Edit Diesel Entry — ${editTarget.logNo}`} onClose={() => setEditTarget(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className={lbl}>Date *</label><input type="date" className={inp} value={ef.logDate} onChange={e => setEf({ ...ef, logDate: e.target.value })} /></div>
+            <div><label className={lbl}>Vehicle / Equipment *</label><input className={inp} value={ef.vehicle} onChange={e => setEf({ ...ef, vehicle: e.target.value })} /></div>
+            <div><label className={lbl}>Site *</label><select className={inp} value={ef.siteId} onChange={e => setEf({ ...ef, siteId: e.target.value })}><option value="">— Select —</option>{lookups.sites.map(s => <option key={s.id} value={s.id}>{s.siteCode} — {s.name}</option>)}</select></div>
+            <div><label className={lbl}>Operator</label><input className={inp} value={ef.operatorName} onChange={e => setEf({ ...ef, operatorName: e.target.value })} /></div>
+            <div><label className={lbl}>Opening (L)</label><input type="number" className={inp} value={ef.opening} onChange={e => setEf({ ...ef, opening: e.target.value })} /></div>
+            <div><label className={lbl}>Received (L)</label><input type="number" className={inp} value={ef.received} onChange={e => setEf({ ...ef, received: e.target.value })} /></div>
+            <div><label className={lbl}>Consumed (L)</label><input type="number" className={inp} value={ef.consumed} onChange={e => setEf({ ...ef, consumed: e.target.value })} /></div>
+            <div><label className={lbl}>Closing (L) <span className="text-[#00e676]">auto</span></label><input type="number" className={inp} value={editClosing} readOnly /></div>
+            <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
+        </Modal>
+      )}
     </div>
   );
 }
@@ -1175,6 +1371,8 @@ function GasCylinderTab({ lookups }: { lookups: Lookups }) {
   const [saving, setSaving] = useState(false);
   const emptyForm = { logDate: new Date().toISOString().split('T')[0], siteId: '', gasType: 'O2', cylinderNo: '', direction: 'Received', qty: '1', issuedTo: '', condition: 'Good', emptyReturnDate: '', returnChallanNo: '', remarks: '' };
   const [f, setF] = useState(emptyForm);
+  const [editTarget, setEditTarget] = useState<any | null>(null);
+  const [ef, setEf] = useState({ ...emptyForm });
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -1194,11 +1392,23 @@ function GasCylinderTab({ lookups }: { lookups: Lookups }) {
     } catch { toast.error('Network error'); } finally { setSaving(false); }
   };
   const remove = async (id: number) => { if (await deleteRecord('/api/store/gas-cylinders', id, 'gas cylinder entry')) await fetchData(); };
+  const openEdit = (r: any) => {
+    setEf({ logDate: r.logDate?.split('T')[0] || '', siteId: String(r.siteId || ''), gasType: r.gasType || 'O2', cylinderNo: r.cylinderNo || '', direction: r.direction || 'Received', qty: String(r.qty || 1), issuedTo: r.issuedTo || '', condition: r.condition || 'Good', emptyReturnDate: r.emptyReturnDate ? String(r.emptyReturnDate).split('T')[0] : '', returnChallanNo: r.returnChallanNo || '', remarks: r.remarks || '' });
+    setEditTarget(r);
+  };
+  const saveEdit = async () => {
+    if (!ef.siteId || !ef.logDate || !ef.gasType) { toast.error('Site, Date and Gas Type are required'); return; }
+    setSaving(true);
+    try {
+      const j = await fetch('/api/store/gas-cylinders', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: editTarget.id, ...ef, siteId: Number(ef.siteId), qty: Number(ef.qty) || 1, actor: getCurrentUserEmail() }) }).then(r => r.json());
+      if (j.success) { toast.success('Gas cylinder entry updated'); setEditTarget(null); await fetchData(); } else toast.error(j.error || 'Failed');
+    } catch { toast.error('Network error'); } finally { setSaving(false); }
+  };
 
   if (loading) return <Spinner />;
   return (
     <div>
-      <TableHeader title="Gas Cylinder Register" count={records.length} onNew={openNew} newLabel="New Entry" />
+      <TableHeader title="Gas Cylinder Register" count={records.length} onNew={openNew} newLabel="New Entry" onPrint={() => printGasRegister(records, lookups.profile)} />
       <div className="bg-[#161c24] border border-[#252e3a] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
         <table className="w-full text-[11px]">
@@ -1217,7 +1427,7 @@ function GasCylinderTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3 text-[#8899aa] font-mono">{r.emptyReturnDate ? String(r.emptyReturnDate).split('T')[0] : '—'}</td>
                 <td className="py-2 px-3 text-[#8899aa] font-mono">{r.returnChallanNo || '—'}</td>
                 <td className="py-2 px-3 text-[#5a6878] max-w-[160px] truncate">{r.remarks || '—'}</td>
-                <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                <td className="py-2 px-3"><div className="flex gap-1.5 items-center"><PrintButton onClick={() => printGasRegister([r], lookups.profile)} /><EditButton onClick={() => openEdit(r)} /><DeleteButton onClick={() => remove(r.id)} /></div></td>
               </tr>
             ))}
             {records.length === 0 && <tr><td colSpan={12} className="py-8 text-center text-[#5a6878]">No gas cylinder entries yet</td></tr>}
@@ -1242,6 +1452,24 @@ function GasCylinderTab({ lookups }: { lookups: Lookups }) {
             <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={f.remarks} onChange={e => setF({ ...f, remarks: e.target.value })} /></div>
           </div>
           <ModalFooter onCancel={() => setFormOpen(false)} onSave={save} saving={saving} label="Save Entry" />
+        </Modal>
+      )}
+      {editTarget && (
+        <Modal title={`Edit Gas Entry — ${editTarget.logNo}`} onClose={() => setEditTarget(null)}>
+          <div className="grid grid-cols-2 gap-3">
+            <div><label className={lbl}>Date *</label><input type="date" className={inp} value={ef.logDate} onChange={e => setEf({ ...ef, logDate: e.target.value })} /></div>
+            <div><label className={lbl}>Site *</label><select className={inp} value={ef.siteId} onChange={e => setEf({ ...ef, siteId: e.target.value })}><option value="">— Select —</option>{lookups.sites.map(s => <option key={s.id} value={s.id}>{s.siteCode} — {s.name}</option>)}</select></div>
+            <div><label className={lbl}>Gas Type *</label><select className={inp + ' appearance-none'} value={ef.gasType} onChange={e => setEf({ ...ef, gasType: e.target.value })}>{GAS_TYPES.map(g => <option key={g}>{g}</option>)}</select></div>
+            <div><label className={lbl}>Cylinder No</label><input className={inp} value={ef.cylinderNo} onChange={e => setEf({ ...ef, cylinderNo: e.target.value })} /></div>
+            <div><label className={lbl}>Direction</label><select className={inp + ' appearance-none'} value={ef.direction} onChange={e => setEf({ ...ef, direction: e.target.value })}>{['Received', 'Issued'].map(d => <option key={d}>{d}</option>)}</select></div>
+            <div><label className={lbl}>Qty</label><input type="number" className={inp} value={ef.qty} onChange={e => setEf({ ...ef, qty: e.target.value })} /></div>
+            {ef.direction === 'Issued' && <div className="col-span-2"><label className={lbl}>Issued To</label><input className={inp} value={ef.issuedTo} onChange={e => setEf({ ...ef, issuedTo: e.target.value })} /></div>}
+            <div><label className={lbl}>Condition</label><select className={inp + ' appearance-none'} value={ef.condition} onChange={e => setEf({ ...ef, condition: e.target.value })}>{['Good', 'Empty', 'Damaged'].map(c => <option key={c}>{c}</option>)}</select></div>
+            <div><label className={lbl}>Empty Return Date</label><input type="date" className={inp} value={ef.emptyReturnDate} onChange={e => setEf({ ...ef, emptyReturnDate: e.target.value })} /></div>
+            <div><label className={lbl}>Return Challan No</label><input className={inp} value={ef.returnChallanNo} onChange={e => setEf({ ...ef, returnChallanNo: e.target.value })} /></div>
+            <div className="col-span-2"><label className={lbl}>Remarks</label><input className={inp} value={ef.remarks} onChange={e => setEf({ ...ef, remarks: e.target.value })} /></div>
+          </div>
+          <ModalFooter onCancel={() => setEditTarget(null)} onSave={saveEdit} saving={saving} label="Save Changes" />
         </Modal>
       )}
     </div>
@@ -1284,7 +1512,7 @@ function DailyIssueTab({ lookups }: { lookups: Lookups }) {
   if (loading) return <Spinner />;
   return (
     <div>
-      <TableHeader title="Daily Issue Register" count={records.length} onNew={openNew} newLabel="New Entry" />
+      <TableHeader title="Daily Issue Register" count={records.length} onNew={openNew} newLabel="New Entry" onPrint={() => printDailyIssueRegister(records, lookups.profile)} />
       <div className="bg-[#161c24] border border-[#252e3a] rounded-xl overflow-hidden">
         <div className="overflow-x-auto">
         <table className="w-full text-[11px]">
@@ -1302,7 +1530,7 @@ function DailyIssueTab({ lookups }: { lookups: Lookups }) {
                 <td className="py-2 px-3 text-[#8899aa] max-w-[180px] truncate">{r.purposeLocation || '—'}</td>
                 <td className="py-2 px-3"><button onClick={() => toggleReturn(r)} className={`px-2 py-0.5 rounded text-[9px] font-semibold ${r.returned ? 'bg-[#00e676]/15 text-[#00e676]' : 'bg-[#f5a623]/15 text-[#f5a623]'}`}>{r.returned ? 'Returned' : 'Pending'}</button></td>
                 <td className="py-2 px-3 text-[#5a6878] max-w-[160px] truncate">{r.remarks || '—'}</td>
-                <td className="py-2 px-3"><DeleteButton onClick={() => remove(r.id)} /></td>
+                <td className="py-2 px-3"><div className="flex gap-1.5 items-center"><PrintButton onClick={() => printDailyIssueRegister([r], lookups.profile)} /><DeleteButton onClick={() => remove(r.id)} /></div></td>
               </tr>
             ))}
             {records.length === 0 && <tr><td colSpan={11} className="py-8 text-center text-[#5a6878]">No entries yet today</td></tr>}
@@ -1454,6 +1682,7 @@ function ReportTab({ lookups }: { lookups: Lookups }) {
         <select className={inp + ' !w-auto'} value={siteId} onChange={e => setSiteId(e.target.value)}>{lookups.sites.map(s => <option key={s.id} value={s.id}>{s.siteCode} — {s.name}</option>)}</select>
         <input type="month" className={inp + ' !w-auto'} value={month} onChange={e => setMonth(e.target.value)} />
         <button onClick={load} className="p-1.5 text-[#5a6878] hover:text-[#e2e8f0]"><RefreshCw size={14} /></button>
+        {data && <button onClick={() => printMonthlyReport(data, lookups.sites.find(s => String(s.id) === siteId)?.name ?? siteId, month, lookups.profile)} className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-[#00e676] border border-[#00e676]/30 rounded-lg hover:bg-[#00e676]/10"><Printer size={12} /> Print Report</button>}
       </div>
 
       {loading ? <Spinner /> : !data ? (
@@ -1620,11 +1849,14 @@ function ReportTab({ lookups }: { lookups: Lookups }) {
 // ── Shared bits ──────────────────────────────────────────────────────
 function Spinner() { return <div className="flex items-center justify-center h-48"><Loader2 className="animate-spin text-[#f5a623]" size={22} /></div>; }
 
-function TableHeader({ title, count, onNew, newLabel }: { title: string; count: number; onNew: () => void; newLabel: string }) {
+function TableHeader({ title, count, onNew, newLabel, onPrint }: { title: string; count: number; onNew: () => void; newLabel: string; onPrint?: () => void }) {
   return (
     <div className="flex items-center justify-between mb-3">
       <span className="text-[12px] font-semibold text-[#e2e8f0]">{title} <span className="text-[#5a6878] font-normal">({count})</span></span>
-      <button onClick={onNew} className="vc-btn-primary flex items-center gap-1.5"><Plus size={13} /> {newLabel}</button>
+      <div className="flex items-center gap-2">
+        {onPrint && <button onClick={onPrint} className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold text-[#00e676] border border-[#00e676]/30 rounded-lg hover:bg-[#00e676]/10"><Printer size={12} /> Print List</button>}
+        <button onClick={onNew} className="vc-btn-primary flex items-center gap-1.5"><Plus size={13} /> {newLabel}</button>
+      </div>
     </div>
   );
 }
