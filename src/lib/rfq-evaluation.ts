@@ -178,3 +178,11 @@ export const MANUAL_TRANSITIONS: Record<string, string[]> = {
 export const OPEN_FOR_BIDS = ['Draft', 'Sent', 'Responses Received']
 /** Statuses from which an RFQ can be awarded. */
 export const AWARDABLE = ['Sent', 'Responses Received']
+
+/**
+ * Whether an RFQ can be awarded now. An RFQ marked Awarded with no PO was
+ * awarded under the old flow, which flipped the status without raising the
+ * PO; it stays awardable so its PO can still be raised.
+ */
+export const canAwardRfq = (status: string, poCount: number): boolean =>
+  poCount === 0 && (AWARDABLE.includes(status) || status === 'Awarded')

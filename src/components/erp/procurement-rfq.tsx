@@ -16,7 +16,7 @@ import { ExportButton, type ExportColumn } from './_import-export';
 import { useContractors } from './_contractor-master';
 import ImportWizard, { type ImportField } from './_import-wizard';
 import { readJsonSafe } from '@/lib/safe-json';
-import { evaluateVendors, recommendVendor as pickRecommended, lowestCompliantPrice, allocateAllToVendor, summariseAllocation, OPEN_FOR_BIDS, AWARDABLE, MANUAL_TRANSITIONS, type Allocation } from '@/lib/rfq-evaluation';
+import { evaluateVendors, recommendVendor as pickRecommended, lowestCompliantPrice, allocateAllToVendor, summariseAllocation, OPEN_FOR_BIDS, canAwardRfq, MANUAL_TRANSITIONS, type Allocation } from '@/lib/rfq-evaluation';
 
 interface Vendor { id: number; name: string; }
 interface ItemCategory { id: number; code: string; name: string; }
@@ -311,7 +311,7 @@ export default function ProcurementRFQ() {
     }
   };
 
-  const canAward = (r: RFQ): boolean => AWARDABLE.includes(r.status) && !(r.purchaseOrders ?? []).length;
+  const canAward = (r: RFQ): boolean => canAwardRfq(r.status, (r.purchaseOrders ?? []).length);
 
   // Shared evaluation (src/lib/rfq-evaluation.ts): a vendor is only recommended
   // when it priced every line with a compliant bid.

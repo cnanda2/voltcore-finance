@@ -9,7 +9,7 @@ import { ExportButton, type ExportColumn } from './_import-export';
 import { remapDanglingBids } from '@/lib/rfq-bid-repair';
 import {
   evaluateVendors, recommendVendor, lowestCompliantPrice, allocateAllToVendor, summariseAllocation,
-  AWARDABLE, type VendorEvaluation, type Allocation,
+  canAwardRfq, type VendorEvaluation, type Allocation,
 } from '@/lib/rfq-evaluation';
 
 interface LineItem { id: number; description: string; qty: number; unit: string; awardedVendorId?: number | null; awardedPoId?: number | null; }
@@ -117,7 +117,7 @@ export default function RfqComparisonMatrix() {
   const isAwarded = selected?.status === 'Awarded';
   const pos = selected?.purchaseOrders ?? [];
   const hasPo = pos.length > 0;
-  const canAward = !!selected && AWARDABLE.includes(selected.status) && !hasPo;
+  const canAward = !!selected && canAwardRfq(selected.status, pos.length);
   const taxPercent = Number(poForm.vatPercent) || 0;
 
   // The allocation management has chosen so far.

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { nextSeriesCode } from '@/lib/auto-number'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
-import { AWARDABLE, allocateAllToVendor, summariseAllocation, type Allocation } from '@/lib/rfq-evaluation'
+import { canAwardRfq, allocateAllToVendor, summariseAllocation, type Allocation } from '@/lib/rfq-evaluation'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,7 +36,9 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
 
     const rfq = await pdb.finRFQ.findUnique({ where: { id: rfqId }, include: { lineItems: { orderBy: { id: 'asc' } }, bids: true } })
     if (!rfq) return fail('RFQ not found', 404)
-    if (!AWARDABLE.includes(rfq.status)) return fail(`A ${rfq.status} RFQ cannot be awarded`, 409)
+    // An Awarded RFQ with no PO was awarded under the old flow without its PO;
+    // it can be awarded again. The PO check below rejects it if a PO exists.
+    if (!canAwardRfq(rfq.status, 0)) return fail(`A ${rfq.status} RFQ cannot be awarded`, 409)
 
     const existingPo = await pdb.finPurchaseOrder.findFirst({
       where: { OR: [{ rfqId }, { descriptionOfWork: { startsWith: `${rfq.rfqNo} — ` } }] },
@@ -106,8 +108,12 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
 
     // ── One transaction: status flip, one PO per vendor, line awards ─────
     const runAward = () => pdb.$transaction(async tx => {
-      const flipped = await tx.finRFQ.updateMany({ where: { id: rfqId, status: { in: AWARDABLE } }, data: { status: 'Awarded', awardNote } })
-      if (flipped.count !== 1) throw new AwardConflict()
+      // Lock the RFQ row so two awards of the same RFQ run one after the other,
+      // then re-check under the lock that it is still awardable with no PO.
+      await tx.$queryRaw`SELECT "id" FROM "FinRFQ" WHERE "id" = ${rfqId} FOR UPDATE`
+      const current = await tx.finRFQ.findUnique({ where: { id: rfqId }, select: { status: true, _count: { select: { purchaseOrders: true } } } })
+      if (!current || !canAwardRfq(current.status, current._count.purchaseOrders)) throw new AwardConflict()
+      await tx.finRFQ.update({ where: { id: rfqId }, data: { status: 'Awarded', awardNote } })
       const created: Awaited<ReturnType<typeof tx.finPurchaseOrder.create>>[] = []
       for (const share of summary.byVendor) {
         const vendor = vendorById.get(share.vendorId)!
