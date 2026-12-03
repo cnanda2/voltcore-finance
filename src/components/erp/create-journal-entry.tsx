@@ -399,6 +399,10 @@ export default function CreateJournalEntry() {
     if (v === 'Receipt') return 'bg-[#00e676]/15 text-[#00e676]';
     if (v === 'Journal') return 'bg-[#00d4ff]/15 text-[#00d4ff]';
     if (v === 'Contra') return 'bg-[#a78bfa]/15 text-[#a78bfa]';
+    if (v === 'Sales') return 'bg-[#00e676]/15 text-[#00e676]';
+    if (v === 'Purchase') return 'bg-[#f5a623]/15 text-[#f5a623]';
+    if (v === 'Credit Note') return 'bg-[#f5a623]/15 text-[#f5a623]';
+    if (v === 'Debit Note') return 'bg-[#a78bfa]/15 text-[#a78bfa]';
     return 'bg-[#5a6878]/15 text-[#5a6878]';
   };
 
@@ -517,6 +521,10 @@ export default function CreateJournalEntry() {
                     <option value="Payment">Payment</option>
                     <option value="Receipt">Receipt</option>
                     <option value="Contra">Contra</option>
+                    <option value="Sales">Sales</option>
+                    <option value="Purchase">Purchase</option>
+                    <option value="Credit Note">Credit Note</option>
+                    <option value="Debit Note">Debit Note</option>
                   </select>
                   <ChevronDown size={12} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5a6878] pointer-events-none" />
                 </div>

@@ -1,7 +1,7 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { FileText, Plus, Trash2, Loader2, Send, Save, Pencil, Printer, Upload, Search } from 'lucide-react';
+import { Fragment, useState, useEffect, useCallback } from 'react';
+import { FileText, Plus, Trash2, Loader2, Send, Save, Pencil, Printer, Upload, Search, BookOpen } from 'lucide-react';
 import { toast } from 'sonner';
 import SalesInvoiceDocument from './sales-invoice-document';
 
@@ -13,6 +13,7 @@ interface Item {
 
 interface Invoice {
   id: number; invoiceNo: string; invoiceDate: string; dueDate?: string | null;
+  siteId?: number | null; jobCode?: string | null;
   customerId: number; customerName: string; customerGstin?: string | null;
   customerStateCode?: string | null; placeOfSupply?: string | null; poNo?: string | null; poDate?: string | null;
   taxableAmount: number; cgstAmount: number; sgstAmount: number; igstAmount: number; totalAmount: number;
@@ -22,10 +23,10 @@ interface Invoice {
 interface Customer { id: number; name: string; gstin?: string | null; stateCode?: string | null; address?: string | null; }
 
 interface FormData {
-  invoiceNo: string; invoiceDate: string; dueDate: string; customerId: number;
+  invoiceNo: string; invoiceDate: string; dueDate: string; customerId: number; siteId: number; jobCode: string;
   placeOfSupply: string; poNo: string; gstMode: 'intra' | 'inter';
 }
-const EMPTY_FORM: FormData = { invoiceNo: '', invoiceDate: new Date().toISOString().split('T')[0], dueDate: '', customerId: 0, placeOfSupply: '', poNo: '', gstMode: 'intra' };
+const EMPTY_FORM: FormData = { invoiceNo: '', invoiceDate: new Date().toISOString().split('T')[0], dueDate: '', customerId: 0, siteId: 0, jobCode: '', placeOfSupply: '', poNo: '', gstMode: 'intra' };
 const EMPTY_ITEM: Item = { description: '', hsnSac: '998717', uom: 'LOT', quantity: 1, rate: 0, taxableValue: 0, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, total: 0 };
 
 const mockCustomers: Customer[] = [
@@ -54,6 +55,7 @@ function generateMockInvoices(): Invoice[] {
 export default function SalesTaxInvoices() {
   const [records, setRecords] = useState<Invoice[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [sites, setSites] = useState<{ id: number; name: string; siteCode?: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<'list' | 'form'>('list');
   const [editTarget, setEditTarget] = useState<Invoice | null>(null);
@@ -70,14 +72,15 @@ export default function SalesTaxInvoices() {
   const fetch_ = useCallback(async () => {
     try {
       setLoading(true);
-      const [inv, c] = await Promise.all([fetch('/api/sales/tax-invoices'), fetch('/api/customers')]);
-      const [ij, cj] = await Promise.all([inv.json(), c.json()]);
+      const [inv, c, st] = await Promise.all([fetch('/api/sales/tax-invoices'), fetch('/api/customers'), fetch('/api/fin/sites')]);
+      const [ij, cj, sj] = await Promise.all([inv.json(), c.json(), st.json()]);
       const invOk = ij.success && Array.isArray(ij.data) && ij.data.length > 0;
       const custOk = cj.success && Array.isArray(cj.data) && cj.data.length > 0;
       if (invOk) setRecords(ij.data);
       else { setRecords(generateMockInvoices()); toast.info('Showing sample data — API unavailable'); }
       if (custOk) setCustomers(cj.data);
       else setCustomers(mockCustomers);
+      if (sj.success && Array.isArray(sj.data)) setSites(sj.data);
     } catch {
       setRecords(generateMockInvoices());
       setCustomers(mockCustomers);
@@ -130,6 +133,9 @@ export default function SalesTaxInvoices() {
     total: acc.total + it.total,
   }), { taxable: 0, cgst: 0, sgst: 0, igst: 0, total: 0 });
 
+  const money = (n: number) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const taxAmount = totals.cgst + totals.sgst + totals.igst;
+
   const generateInvoiceNo = () => {
     const year = new Date().getFullYear();
     const existing = new Set(records.map(r => r.invoiceNo));
@@ -141,20 +147,21 @@ export default function SalesTaxInvoices() {
   const openCreate = () => { setEditTarget(null); setForm({ ...EMPTY_FORM, invoiceNo: generateInvoiceNo() }); setItems([{ ...EMPTY_ITEM }]); setView('form'); };
   const openEdit = (r: Invoice) => {
     setEditTarget(r);
-    setForm({ invoiceNo: r.invoiceNo, invoiceDate: r.invoiceDate?.split('T')[0] || '', dueDate: r.dueDate?.split('T')[0] || '', customerId: r.customerId, placeOfSupply: r.placeOfSupply || '', poNo: r.poNo || '', gstMode: Number(r.igstAmount) > 0 ? 'inter' : 'intra' });
+    setForm({ invoiceNo: r.invoiceNo, invoiceDate: r.invoiceDate?.split('T')[0] || '', dueDate: r.dueDate?.split('T')[0] || '', customerId: r.customerId, siteId: r.siteId || 0, jobCode: r.jobCode || '', placeOfSupply: r.placeOfSupply || '', poNo: r.poNo || '', gstMode: Number(r.igstAmount) > 0 ? 'inter' : 'intra' });
     setItems(r.items && r.items.length ? r.items.map(it => ({ ...it, quantity: Number(it.quantity), rate: Number(it.rate), taxableValue: Number(it.taxableValue), cgstPercent: Number(it.cgstPercent), sgstPercent: Number(it.sgstPercent), igstPercent: Number(it.igstPercent), cgstAmount: Number(it.cgstAmount), sgstAmount: Number(it.sgstAmount), igstAmount: Number(it.igstAmount), total: Number(it.total) })) : [{ ...EMPTY_ITEM }]);
     setView('form');
   };
 
   const handleSubmit = async (status: string) => {
-    if (!form.invoiceNo || !form.customerId || !form.invoiceDate) { toast.error('Invoice No, Customer, and Date required'); return; }
+    if (!form.invoiceNo || !form.customerId || !form.siteId || !form.invoiceDate) { toast.error('Invoice No, Customer, Site, and Date required'); return; }
     setSubmitting(true);
     const cust = customers.find(c => c.id === form.customerId);
     try {
       const method = editTarget ? 'PUT' : 'POST';
       const body: Record<string, unknown> = {
         invoiceNo: form.invoiceNo, invoiceDate: form.invoiceDate, dueDate: form.dueDate || null,
-        customerId: form.customerId, customerName: cust?.name || '', customerGstin: cust?.gstin || null,
+        customerId: form.customerId, siteId: form.siteId || null, jobCode: form.jobCode || null,
+        customerName: cust?.name || '', customerGstin: cust?.gstin || null,
         customerStateCode: cust?.stateCode || null, customerAddress: cust?.address || null,
         placeOfSupply: form.placeOfSupply || null, poNo: form.poNo || null,
         taxableAmount: totals.taxable, cgstRate: form.gstMode === 'intra' ? 9 : 0, sgstRate: form.gstMode === 'intra' ? 9 : 0, igstRate: form.gstMode === 'inter' ? 18 : 0,
@@ -201,13 +208,15 @@ export default function SalesTaxInvoices() {
 
         {/* Invoice details */}
         <div className="bg-[#161c24] border border-[#252e3a] rounded-xl p-5 space-y-5">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
             <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Customer *</label><select value={form.customerId} onChange={e => setForm(p => ({ ...p, customerId: Number(e.target.value) }))} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none appearance-none"><option value={0}>Select customer...</option>{customers.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Site * <span className="normal-case tracking-normal font-normal text-[#5a6878]">(posts to ledger)</span></label><select value={form.siteId} onChange={e => setForm(p => ({ ...p, siteId: Number(e.target.value) }))} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none appearance-none"><option value={0}>Select site...</option>{sites.map(s => <option key={s.id} value={s.id}>{s.name}{s.siteCode ? ` — ${s.siteCode}` : ''}</option>)}</select></div>
             <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">GST Type</label><select value={form.gstMode} onChange={e => { const mode = e.target.value as 'intra' | 'inter'; setForm(p => ({ ...p, gstMode: mode })); setItems(items.map(it => recalcItem(it, mode))); }} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none appearance-none"><option value="intra">Intra-State (CGST 9% + SGST 9%)</option><option value="inter">Inter-State (IGST 18%)</option></select></div>
           </div>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
             <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Invoice No</label><input value={form.invoiceNo} readOnly placeholder="Auto-generated" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] opacity-60 placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" /></div>
             <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Invoice Date *</label><input type="date" value={form.invoiceDate} onChange={e => setForm(p => ({ ...p, invoiceDate: e.target.value }))} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none" /></div>
+            <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Job Code</label><input value={form.jobCode} onChange={e => setForm(p => ({ ...p, jobCode: e.target.value }))} placeholder="JOB-2026-001" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" /></div>
             <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">PO No</label><input value={form.poNo} onChange={e => setForm(p => ({ ...p, poNo: e.target.value }))} placeholder="PO-XXXX" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" /></div>
             <div><label className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1.5 block">Place of Supply</label><input value={form.placeOfSupply} onChange={e => setForm(p => ({ ...p, placeOfSupply: e.target.value }))} placeholder="Area / State" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" /></div>
           </div>
@@ -252,6 +261,48 @@ export default function SalesTaxInvoices() {
             </tr>
           </tbody></table></div>
         </div>
+
+        {/* Tally accounting voucher — Dr party, Cr Sales + GST */}
+        <div className="bg-[#161c24] border border-[#252e3a] rounded-xl overflow-hidden">
+          <div className="flex items-center gap-2 px-5 py-3 border-b border-[#252e3a]">
+            <BookOpen size={14} className="text-[#f5a623]" />
+            <span className="text-[12px] font-semibold text-[#e2e8f0]">Tally Voucher — Sales</span>
+            <span className="vc-badge ml-auto bg-[#00e676]/15 text-[#00e676]">
+              {Math.abs(totals.total - (totals.taxable + taxAmount)) < 0.01 ? 'Balanced' : 'Unbalanced'}
+            </span>
+          </div>
+          <table className="w-full text-[11px]">
+            <thead><tr className="bg-[#0f1318]">
+              <th className="text-left py-2 px-5 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">Particulars</th>
+              <th className="text-right py-2 px-5 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">Debit</th>
+              <th className="text-right py-2 px-5 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">Credit</th>
+            </tr></thead>
+            <tbody className="divide-y divide-[#1a2028]">
+              <tr>
+                <td className="py-2 px-5 text-[#e2e8f0]">Sundry Debtors — {customers.find(c => c.id === form.customerId)?.name || 'Customer'}</td>
+                <td className="py-2 px-5 text-right font-mono text-[#00e676]">{money(totals.total)}</td>
+                <td className="py-2 px-5 text-right font-mono text-[#5a6878]">—</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-5 text-[#e2e8f0]">Sales Accounts</td>
+                <td className="py-2 px-5 text-right font-mono text-[#5a6878]">—</td>
+                <td className="py-2 px-5 text-right font-mono text-[#ff3d3d]">{money(totals.taxable)}</td>
+              </tr>
+              <tr>
+                <td className="py-2 px-5 text-[#e2e8f0]">Duties &amp; Taxes — {form.gstMode === 'inter' ? 'IGST' : 'CGST + SGST'}</td>
+                <td className="py-2 px-5 text-right font-mono text-[#5a6878]">—</td>
+                <td className="py-2 px-5 text-right font-mono text-[#ff3d3d]">{money(taxAmount)}</td>
+              </tr>
+            </tbody>
+            <tfoot>
+              <tr className="bg-[#0a0d12] border-t border-[#252e3a] font-bold">
+                <td className="py-2 px-5 text-[10px] uppercase tracking-wider text-[#5a6878]">Total</td>
+                <td className="py-2 px-5 text-right font-mono text-[#00e676]">{money(totals.total)}</td>
+                <td className="py-2 px-5 text-right font-mono text-[#ff3d3d]">{money(totals.total)}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       </div>
     );
   }
@@ -270,6 +321,33 @@ export default function SalesTaxInvoices() {
 
   const totalPages = Math.ceil(filtered.length / pageSize);
   const paged = filtered.slice((page - 1) * pageSize, page * pageSize);
+
+  // Tally-style Sales Register: each invoice is a Sales voucher — the party is
+  // debited with the invoice total, Sales + GST are credited. Group the page's
+  // vouchers by invoice date and carry a per-day Dr/Cr subtotal, exactly like
+  // the General Ledger day book.
+  const register = (() => {
+    const map = new Map<string, Invoice[]>();
+    for (const r of paged) {
+      const d = r.invoiceDate?.split('T')[0] || '—';
+      const arr = map.get(d) || [];
+      arr.push(r);
+      map.set(d, arr);
+    }
+    return [...map.entries()]
+      .map(([date, invoices]) => ({
+        date,
+        invoices,
+        debit: invoices.reduce((s, r) => s + Number(r.totalAmount || 0), 0),
+        credit: invoices.reduce((s, r) => s + Number(r.taxableAmount || 0) + Number(r.cgstAmount || 0) + Number(r.sgstAmount || 0) + Number(r.igstAmount || 0), 0),
+      }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  })();
+
+  const registerTotals = register.reduce(
+    (s, g) => ({ debit: s.debit + g.debit, credit: s.credit + g.credit, count: s.count + g.invoices.length }),
+    { debit: 0, credit: 0, count: 0 },
+  );
 
   const totalValue = filtered.reduce((s, r) => s + Number(r.totalAmount), 0);
   const submitted = filtered.filter(r => r.status === 'Submitted' || r.status === 'Paid').length;
@@ -319,32 +397,52 @@ export default function SalesTaxInvoices() {
           )}
         </div>
 
-        {/* Table */}
+        {/* Tally-style Sales Register (day book) */}
         <div className="overflow-x-auto"><table className="w-full text-[11px]">
-          <thead className="sticky top-0 z-10"><tr className="bg-[#0f1318]">{['Bill No.', 'Client', 'Place of Supply', 'PO No.', 'Inv Date', 'Taxable Value', 'GST Value', 'Total Inv Value', 'Status', ''].map(h => <th key={h} className="text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap">{h}</th>)}</tr></thead>
-          <tbody className="divide-y divide-[#1a2028]">{paged.map(r => {
-            const gst = Number(r.cgstAmount) + Number(r.sgstAmount) + Number(r.igstAmount);
-            return (
-              <tr key={r.id} onClick={() => setViewInvoice(r)} className="hover:bg-[#141920] cursor-pointer">
-                <td className="py-2.5 px-3 text-[#f5a623] font-mono font-medium whitespace-nowrap">{r.invoiceNo}</td>
-                <td className="py-2.5 px-3 text-[#e2e8f0] max-w-[200px] truncate">{r.customerName}</td>
-                <td className="py-2.5 px-3 text-[#8899aa] max-w-[120px] truncate">{r.placeOfSupply || '—'}</td>
-                <td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.poNo || 'NA'}</td>
-                <td className="py-2.5 px-3 text-[#8899aa] font-mono whitespace-nowrap">{r.invoiceDate?.split('T')[0]}</td>
-                <td className="py-2.5 px-3 text-[#e2e8f0] font-mono text-right whitespace-nowrap">₹{(Number(r.taxableAmount) || 0).toLocaleString('en-IN')}</td>
-                <td className="py-2.5 px-3 text-[#ffab40] font-mono text-right whitespace-nowrap">₹{(gst ?? 0).toLocaleString('en-IN')}</td>
-                <td className="py-2.5 px-3 text-[#00e676] font-mono text-right font-medium whitespace-nowrap">₹{(Number(r.totalAmount) || 0).toLocaleString('en-IN')}</td>
-                <td className="py-2.5 px-3"><span className={`vc-badge ${r.status === 'Paid' ? 'bg-[#00e676]/15 text-[#00e676]' : r.status === 'Credit Note' ? 'bg-[#a78bfa]/15 text-[#a78bfa]' : r.status === 'Draft' ? 'bg-[#5a6878]/15 text-[#5a6878]' : 'bg-[#00d4ff]/15 text-[#00d4ff]'}`}>{r.status}</span></td>
-                <td className="py-2.5 px-3" onClick={e => e.stopPropagation()}><div className="flex gap-1">
-                  <button onClick={() => setViewInvoice(r)} className="p-1 rounded text-[#5a6878] hover:text-[#f5a623] hover:bg-[#f5a623]/10" title="View / Print"><Printer size={13} /></button>
-                  <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10" title="Edit"><Pencil size={13} /></button>
-                  <button onClick={() => handleDelete(r.id)} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10" title="Delete"><Trash2 size={13} /></button>
-                </div></td>
-              </tr>
-            );
-          })}
-          {paged.length === 0 && <tr><td colSpan={10} className="py-10 text-center text-[#5a6878]">{search || statusFilter !== 'all' ? 'No invoices match your filters.' : 'No tax invoices yet.'}</td></tr>}
+          <thead className="sticky top-0 z-10"><tr className="bg-[#0f1318]">{['Voucher No.', 'Particulars', 'Place of Supply', 'PO No.', 'Inv Date', 'Credit (Sales)', 'Credit (GST)', 'Debit (Total)', 'Status', ''].map((h, i) => <th key={h} className={`py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap ${i >= 5 && i <= 7 ? 'text-right' : 'text-left'}`}>{h}</th>)}</tr></thead>
+          <tbody>
+            {register.map(g => (
+              <Fragment key={g.date}>
+                <tr className="bg-[#0a0d12] border-y border-[#252e3a]">
+                  <td className="py-1.5 px-3 font-mono font-semibold text-[#f5a623] whitespace-nowrap" colSpan={2}>{g.date}</td>
+                  <td className="py-1.5 px-3 text-[10px] text-[#5a6878]" colSpan={3}>{g.invoices.length} voucher{g.invoices.length !== 1 ? 's' : ''}</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-[10px] text-[#8899aa] whitespace-nowrap" colSpan={2}>Cr {money(g.credit)}</td>
+                  <td className="py-1.5 px-3 text-right font-mono text-[10px] text-[#8899aa] whitespace-nowrap">Dr {money(g.debit)}</td>
+                  <td colSpan={2} />
+                </tr>
+                {g.invoices.map(r => {
+                  const gst = Number(r.cgstAmount) + Number(r.sgstAmount) + Number(r.igstAmount);
+                  return (
+                    <tr key={r.id} onClick={() => setViewInvoice(r)} className="hover:bg-[#141920] cursor-pointer border-b border-[#1a2028]">
+                      <td className="py-2.5 px-3 text-[#f5a623] font-mono font-medium whitespace-nowrap">{r.invoiceNo}</td>
+                      <td className="py-2.5 px-3 text-[#e2e8f0] font-medium max-w-[200px] truncate">{r.customerName}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] max-w-[120px] truncate">{r.placeOfSupply || '—'}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.poNo || 'NA'}</td>
+                      <td className="py-2.5 px-3 text-[#8899aa] font-mono whitespace-nowrap">{r.invoiceDate?.split('T')[0]}</td>
+                      <td className="py-2.5 px-3 text-[#e2e8f0] font-mono text-right whitespace-nowrap">{money(Number(r.taxableAmount) || 0)}</td>
+                      <td className="py-2.5 px-3 text-[#ffab40] font-mono text-right whitespace-nowrap">{money(gst)}</td>
+                      <td className="py-2.5 px-3 text-[#00e676] font-mono text-right font-medium whitespace-nowrap">{money(Number(r.totalAmount) || 0)}</td>
+                      <td className="py-2.5 px-3"><span className={`vc-badge ${r.status === 'Paid' ? 'bg-[#00e676]/15 text-[#00e676]' : r.status === 'Credit Note' ? 'bg-[#a78bfa]/15 text-[#a78bfa]' : r.status === 'Draft' ? 'bg-[#5a6878]/15 text-[#5a6878]' : 'bg-[#00d4ff]/15 text-[#00d4ff]'}`}>{r.status}</span></td>
+                      <td className="py-2.5 px-3" onClick={e => e.stopPropagation()}><div className="flex gap-1">
+                        <button onClick={() => setViewInvoice(r)} className="p-1 rounded text-[#5a6878] hover:text-[#f5a623] hover:bg-[#f5a623]/10" title="View / Print"><Printer size={13} /></button>
+                        <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10" title="Edit"><Pencil size={13} /></button>
+                        <button onClick={() => handleDelete(r.id)} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10" title="Delete"><Trash2 size={13} /></button>
+                      </div></td>
+                    </tr>
+                  );
+                })}
+              </Fragment>
+            ))}
+            {register.length === 0 && <tr><td colSpan={10} className="py-10 text-center text-[#5a6878]">{search || statusFilter !== 'all' ? 'No invoices match your filters.' : 'No tax invoices yet.'}</td></tr>}
           </tbody>
+          <tfoot>
+            <tr className="bg-[#0f1318] border-t border-[#252e3a] font-semibold">
+              <td className="py-2 px-3 text-[10px] uppercase tracking-wider text-[#5a6878]" colSpan={5}>Register total · {registerTotals.count} voucher{registerTotals.count !== 1 ? 's' : ''}</td>
+              <td className="py-2 px-3 text-right font-mono text-[#5a6878]" colSpan={2}>Cr {money(registerTotals.credit)}</td>
+              <td className="py-2 px-3 text-right font-mono text-[#e2e8f0]">Dr {money(registerTotals.debit)}</td>
+              <td colSpan={2} />
+            </tr>
+          </tfoot>
         </table></div>
 
         {/* Pagination */}

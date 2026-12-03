@@ -1,16 +1,23 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { BarChart3, Award, Trophy, Check, Loader2, FileText, ShoppingCart, Truck, Clock, ShieldCheck } from 'lucide-react';
+import { BarChart3, Trophy, Check, Loader2, ShoppingCart, Truck, Clock, ShieldCheck, Layers, User } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { useTableControls, PaginationBar } from './_table-controls';
+import { useTableControls } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import { remapDanglingBids } from '@/lib/rfq-bid-repair';
+import {
+  evaluateVendors, recommendVendor, lowestCompliantPrice, allocateAllToVendor, summariseAllocation,
+  AWARDABLE, type VendorEvaluation, type Allocation,
+} from '@/lib/rfq-evaluation';
 
-interface LineItem { id: number; description: string; qty: number; unit: string; }
+interface LineItem { id: number; description: string; qty: number; unit: string; awardedVendorId?: number | null; awardedPoId?: number | null; }
 interface Bid { id?: number; vendorId: number; lineItemId: number; unitPrice: number; leadTime: number; notes?: string | null; compliant?: boolean; }
-interface RFQ { id: number; rfqNo: string; description: string; project: string; status: string; lineItems: LineItem[]; bids: Bid[]; }
+interface RfqPo { id: number; poNo: string; status: string; vendorName?: string; totalAmount?: number; }
+interface RFQ { id: number; rfqNo: string; description: string; project: string; status: string; vendorIds: number[]; awardNote?: string | null; lineItems: LineItem[]; bids: Bid[]; purchaseOrders: RfqPo[]; }
+
+type AwardMode = 'single' | 'line';
 
 const RFQ_COLUMNS: ExportColumn<RFQ>[] = [
   { header: 'RFQ No', accessor: 'rfqNo' },
@@ -18,45 +25,39 @@ const RFQ_COLUMNS: ExportColumn<RFQ>[] = [
   { header: 'Project', accessor: 'project' },
   { header: 'Bids', accessor: (r) => r.bids.length },
   { header: 'Status', accessor: 'status' },
+  { header: 'POs', accessor: (r) => r.purchaseOrders.map(p => p.poNo).join(', ') },
 ];
 
 interface MatrixCell { bid?: Bid; isLowest: boolean; }
 interface MatrixRow { item: LineItem; vendors: Record<number, MatrixCell>; }
 
-function buildMatrix(rfq: RFQ | null): { vendors: number[]; rows: MatrixRow[]; totals: Record<number, number> } {
-  if (!rfq) return { vendors: [], rows: [], totals: {} };
-  const vendorSet = new Set<number>([...rfq.bids.map(b => b.vendorId)]);
-  const vendors = [...vendorSet].sort((a, b) => a - b);
+// Totals, lowest-price markers and the full-quote hint come from the shared
+// evaluation (src/lib/rfq-evaluation.ts), so this screen agrees with RFQ Management.
+function buildMatrix(rfq: RFQ | null): { vendors: number[]; rows: MatrixRow[]; evals: Record<number, VendorEvaluation>; recommended: number | null } {
+  if (!rfq) return { vendors: [], rows: [], evals: {}, recommended: null };
+  const evalList = evaluateVendors(rfq.lineItems, rfq.bids).filter(e => e.pricedLines > 0);
+  const vendors = evalList.map(e => e.vendorId);
   const rows: MatrixRow[] = rfq.lineItems.map(item => {
+    const min = lowestCompliantPrice(item.id, rfq.bids);
     const cells: Record<number, MatrixCell> = {};
     for (const v of vendors) {
-      const bid = rfq.bids.find(b => b.lineItemId === item.id && b.vendorId === v);
-      cells[v] = { bid, isLowest: false };
-    }
-    const priced = vendors.filter(v => cells[v].bid && cells[v].bid.compliant !== false);
-    if (priced.length) {
-      const min = Math.min(...priced.map(v => cells[v].bid!.unitPrice));
-      priced.forEach(v => { cells[v].isLowest = cells[v].bid!.unitPrice === min; });
+      const bid = rfq.bids.find(b => b.lineItemId === item.id && b.vendorId === v && b.unitPrice > 0);
+      cells[v] = { bid, isLowest: !!bid && min !== null && bid.compliant !== false && bid.unitPrice === min };
     }
     return { item, vendors: cells };
   });
-  const totals: Record<number, number> = {};
-  for (const v of vendors) {
-    totals[v] = Math.round(rows.reduce((sum, r) => sum + ((r.vendors[v].bid?.unitPrice || 0) * r.item.qty), 0) * 100) / 100;
-  }
-  return { vendors, rows, totals };
+  return { vendors, rows, evals: Object.fromEntries(evalList.map(e => [e.vendorId, e])), recommended: recommendVendor(evalList) };
 }
 
-// PDF-style performance % per vendor (bid coverage × compliance), computed from real data
-function vendorScore(rfq: RFQ | null, vendorId: number): number {
-  if (!rfq || !rfq.lineItems.length) return 0;
-  const bids = rfq.bids.filter(b => b.vendorId === vendorId);
-  const covered = rfq.lineItems.filter(li => bids.some(b => b.lineItemId === li.id)).length;
-  const compliant = bids.filter(b => b.compliant !== false).length;
-  const coverage = covered / rfq.lineItems.length;
-  const compliance = bids.length ? compliant / bids.length : 0;
+// Performance % per vendor: share of lines quoted × share of quotes compliant.
+function vendorScore(e: VendorEvaluation | undefined): number {
+  if (!e || !e.totalLines) return 0;
+  const coverage = e.pricedLines / e.totalLines;
+  const compliance = e.pricedLines ? e.compliantLines / e.pricedLines : 0;
   return Math.round((coverage * 0.6 + compliance * 0.4) * 100);
 }
+
+const inr = (n: number) => '₹' + (Math.round((n || 0) * 100) / 100).toLocaleString('en-IN');
 
 export default function RfqComparisonMatrix() {
   const [rfqs, setRfqs] = useState<RFQ[]>([]);
@@ -65,18 +66,21 @@ export default function RfqComparisonMatrix() {
   const [vendorNames, setVendorNames] = useState<Record<number, string>>({});
   const [sites, setSites] = useState<{ id: number; name: string }[]>([]);
   const [jobs, setJobs] = useState<{ id: number; jobCode: string; siteId: number }[]>([]);
-  const [selectedVendor, setSelectedVendor] = useState<number | null>(null);
-  // POs raised from the quotation comparison are tagged "<rfqNo> — …" — the
-  // Awarded flag alone is not proof that a PO exists.
-  const [poWorkDescs, setPoWorkDescs] = useState<string[]>([]);
 
-  // Generate PO dialog (PDF: Final Order Configuration + Financial Summary + Checklist)
+  // Management's award decision. Nothing is pre-selected: the green "lowest"
+  // marks are hints only.
+  const [awardMode, setAwardMode] = useState<AwardMode>('single');
+  const [selectedVendor, setSelectedVendor] = useState<number | null>(null); // best fit
+  const [lineChoice, setLineChoice] = useState<Record<number, number>>({});  // line-wise: lineId → vendorId
+  const [freightByVendor, setFreightByVendor] = useState<Record<number, number>>({});
+
+  // Generate PO dialog
   const [poOpen, setPoOpen] = useState(false);
   const [poSaving, setPoSaving] = useState(false);
   const [poForm, setPoForm] = useState({
     siteId: '', jobCode: '', costCenter: '', department: '',
     projectManager: '', date: new Date().toISOString().split('T')[0],
-    paymentTerms: 'Net 30', freight: 0, vatPercent: 15, instructions: '',
+    paymentTerms: 'Net 30', vatPercent: 18, instructions: '', awardNote: '',
   });
 
   const tc = useTableControls(rfqs, (r) => `${r.rfqNo} ${r.description} ${r.project}`);
@@ -84,23 +88,17 @@ export default function RfqComparisonMatrix() {
   const fetchData = async () => {
     setLoading(true);
     try {
-      const [rfqRes, vendRes, siteRes, jobRes, poRes] = await Promise.all([
+      const [rfqRes, vendRes, siteRes, jobRes] = await Promise.all([
         fetch('/api/procurement/rfqs').then(r => r.json()).catch(() => null),
         fetch('/api/fin/vendors').then(r => r.json()).catch(() => null),
         fetch('/api/fin/sites').then(r => r.json()).catch(() => null),
         fetch('/api/fin/jobs').then(r => r.json()).catch(() => null),
-        fetch('/api/fin/purchase-orders').then(r => r.json()).catch(() => null),
       ]);
       if (vendRes?.success) setVendorNames(Object.fromEntries((vendRes.data || []).map((v: { id: number; name: string }) => [v.id, v.name])));
       if (siteRes?.success) setSites((siteRes.data || []).map((s: { id: number; name: string }) => ({ id: s.id, name: s.name })));
       if (jobRes?.success) setJobs((jobRes.data || []).map((j: { id: number; jobCode: string; siteId: number }) => ({ id: j.id, jobCode: j.jobCode, siteId: j.siteId })));
-      if (poRes?.success) setPoWorkDescs((poRes.data || []).map((p: { descriptionOfWork?: string | null }) => p.descriptionOfWork || '').filter(Boolean));
       if (rfqRes?.success && rfqRes.data?.length) {
-        const mapped: RFQ[] = rfqRes.data.map((r: { id: number; rfqNo: string; description: string; project: string; status: string; lineItems: LineItem[]; bids: Bid[] }) => ({
-          id: r.id, rfqNo: r.rfqNo, description: r.description || '', project: r.project || '', status: r.status || '',
-          lineItems: (r.lineItems || []).map((li: LineItem) => ({ id: li.id, description: li.description, qty: li.qty, unit: li.unit })),
-          bids: (r.bids || []).map((b: Bid) => ({ id: b.id, vendorId: b.vendorId, lineItemId: b.lineItemId, unitPrice: b.unitPrice, leadTime: b.leadTime, notes: b.notes, compliant: b.compliant })),
-        }));
+        const mapped: RFQ[] = rfqRes.data.map((r: any) => toRfq(r));
         // Bids recorded before line-item ids were stabilised point at ids this RFQ
         // no longer owns; re-link them so the matrix and the PO payload get prices.
         mapped.forEach(r => remapDanglingBids(r.lineItems, r.bids));
@@ -115,81 +113,82 @@ export default function RfqComparisonMatrix() {
 
   const selected = rfqs.find(r => r.id === selectedId) || null;
   const matrix = useMemo(() => buildMatrix(selected), [selected]);
-  const totalLowest = matrix.vendors.length ? Math.min(...matrix.vendors.map(v => matrix.totals[v])) : 0;
-  const winner = matrix.vendors.find(v => matrix.totals[v] === totalLowest) ?? null;
+  const fullQuoteHint = matrix.recommended; // lowest full compliant quote — information only
   const isAwarded = selected?.status === 'Awarded';
-  const hasPo = !!selected && poWorkDescs.some(d => d.startsWith(selected.rfqNo));
-  const selectedTotal = selectedVendor !== null ? matrix.totals[selectedVendor] || 0 : 0;
-  const selectedBidCount = selected && selectedVendor !== null ? selected.bids.filter(b => b.vendorId === selectedVendor).length : 0;
+  const pos = selected?.purchaseOrders ?? [];
+  const hasPo = pos.length > 0;
+  const canAward = !!selected && AWARDABLE.includes(selected.status) && !hasPo;
+  const taxPercent = Number(poForm.vatPercent) || 0;
+
+  // The allocation management has chosen so far.
+  const allocations: Allocation[] = useMemo(() => {
+    if (!selected) return [];
+    if (awardMode === 'single') return selectedVendor !== null ? allocateAllToVendor(selected.lineItems, selected.bids, selectedVendor) : [];
+    return Object.entries(lineChoice).map(([lineId, vendorId]) => ({ lineItemId: Number(lineId), vendorId }));
+  }, [selected, awardMode, selectedVendor, lineChoice]);
+  const summary = useMemo(
+    () => summariseAllocation(selected?.lineItems ?? [], selected?.bids ?? [], allocations, freightByVendor, taxPercent),
+    [selected, allocations, freightByVendor, taxPercent],
+  );
+  const chosenPreTax = summary.byVendor.reduce((s, g) => s + g.subtotal, 0);
+  const hintPreTax = fullQuoteHint !== null ? matrix.evals[fullQuoteHint]?.total ?? 0 : 0;
 
   const vName = (v: number) => vendorNames[v] || `Vendor ${v}`;
   const siteJobs = jobs.filter(j => !poForm.siteId || j.siteId === Number(poForm.siteId));
 
+  const resetDecision = () => { setSelectedVendor(null); setLineChoice({}); setFreightByVendor({}); };
+  const pickLine = (lineId: number, vendorId: number) => {
+    if (!canAward || awardMode !== 'line') return;
+    setLineChoice(prev => {
+      const next = { ...prev };
+      if (next[lineId] === vendorId) delete next[lineId]; // click again to clear
+      else next[lineId] = vendorId;
+      return next;
+    });
+  };
+
   const openPoDialog = () => {
-    if (!selected || selectedVendor === null) { toast.error('Select a supplier first'); return; }
-    if (!selectedBidCount) { toast.error(`${vName(selectedVendor)} has no bids for this RFQ`); return; }
+    if (!selected) return;
+    if (!summary.byVendor.length) { toast.error(awardMode === 'single' ? 'Select a supplier first' : 'Choose a vendor for at least one line'); return; }
     setPoForm(f => ({ ...f, siteId: f.siteId || (sites[0]?.id ? String(sites[0].id) : ''), jobCode: f.jobCode || (siteJobs[0]?.jobCode || ''), instructions: f.instructions || `Against ${selected.rfqNo} — deliver to site. Site contact: ${poForm.projectManager || 'TBD'}` }));
     setPoOpen(true);
   };
 
-  const subtotal = selectedTotal;
-  const freight = Number(poForm.freight) || 0;
-  const vat = Math.round((subtotal + freight) * (Number(poForm.vatPercent) || 0)) / 100;
-  const poTotal = subtotal + freight + vat;
-
-  const generatePO = async () => {
-    if (!selected || selectedVendor === null) return;
-    if (!poForm.siteId || !poForm.jobCode) {
-      toast.error('Site and Job Code are required');
-      return;
-    }
+  const generatePOs = async () => {
+    if (!selected || !summary.byVendor.length) return;
+    if (!poForm.siteId || !poForm.jobCode) { toast.error('Site and Job Code are required'); return; }
     setPoSaving(true);
     try {
-      const vendorBids = selected.bids.filter(b => b.vendorId === selectedVendor);
-      const items = selected.lineItems.map(li => {
-        const bid = vendorBids.find(b => b.lineItemId === li.id);
-        const unitRate = bid?.unitPrice || 0;
-        return { description: li.description, unitOfMeasure: li.unit, quantity: li.qty, unitRate, taxPercent: Number(poForm.vatPercent) || 0, total: Math.round(unitRate * li.qty * 100) / 100 };
-      });
-      if (!items.some(i => i.total > 0)) { toast.error(`${vName(selectedVendor)} has no priced bid for any line item of ${selected.rfqNo} — record the response in RFQ Management, then retry`); return; }
-      const res = await fetch('/api/fin/purchase-orders', {
+      // One server transaction: one PO per chosen vendor (linked by rfqId),
+      // each line marked with its winner, and the RFQ marked Awarded.
+      const res = await fetch(`/api/procurement/rfqs/${selected.id}/award`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          vendorId: String(selectedVendor),
-          vendorName: vName(selectedVendor),
+          allocations,
+          freightByVendor: Object.fromEntries(summary.byVendor.map(g => [g.vendorId, g.freight])),
           siteId: Number(poForm.siteId),
           jobCode: poForm.jobCode,
-          costCenter: poForm.costCenter.trim() || null,
-          department: poForm.department.trim() || null,
-          projectManager: poForm.projectManager.trim() || null,
-          date: new Date(poForm.date).toISOString(),
-          descriptionOfWork: `${selected.rfqNo} — ${selected.description}`,
-          termsConditions: `${poForm.paymentTerms} • ${poForm.instructions}`,
-          subtotal: Math.round(subtotal * 100) / 100,
-          taxAmount: Math.round(vat * 100) / 100,
-          totalAmount: Math.round(poTotal * 100) / 100,
-          status: 'Pending Approval',
-          items: { create: items },
+          costCenter: poForm.costCenter,
+          department: poForm.department,
+          projectManager: poForm.projectManager,
+          date: poForm.date,
+          paymentTerms: poForm.paymentTerms,
+          instructions: poForm.instructions,
+          taxPercent,
+          awardNote: poForm.awardNote,
         }),
       });
-      const json = await res.json();
-      if (!json.success) { toast.error(json.error || 'Failed to create PO'); return; }
-      const rfqRes = await fetch(`/api/procurement/rfqs/${selected.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'Awarded' }),
-      });
-      const rfqJson = await rfqRes.json().catch(() => null);
-      if (!rfqJson?.success) {
-        toast.error(`PO ${json.data?.poNo || ''} created, but the RFQ could not be marked Awarded — update it manually`);
-        setPoOpen(false);
-        return;
-      }
-      setRfqs(prev => prev.map(r => r.id === selected.id ? { ...r, status: 'Awarded' } : r));
-      setPoWorkDescs(prev => [...prev, `${selected.rfqNo} — ${selected.description}`]);
+      const json = await res.json().catch(() => null);
+      if (!json?.success) { toast.error(json?.error || 'Failed to create PO'); return; }
+      const updated = toRfq(json.data.rfq);
+      remapDanglingBids(updated.lineItems, updated.bids);
+      setRfqs(prev => prev.map(r => r.id === selected.id ? updated : r));
       setPoOpen(false);
-      toast.success(`PO ${json.data.poNo} created for ${vName(selectedVendor)} — sent for approval`);
+      resetDecision();
+      const created: RfqPo[] = json.data.pos ?? [];
+      const left: string[] = json.data.unallocatedLines ?? [];
+      toast.success(`${created.length} PO${created.length > 1 ? 's' : ''} created (${created.map(p => p.poNo).join(', ')}), sent for approval${left.length ? `. ${left.length} line${left.length > 1 ? 's' : ''} not awarded` : ''}`);
     } catch {
       toast.error('Network error');
     } finally {
@@ -201,6 +200,7 @@ export default function RfqComparisonMatrix() {
 
   const inputCls = 'w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#a78bfa] focus:outline-none transition-colors';
   const lbl = 'text-[9px] uppercase tracking-wider text-[#5a6878] font-semibold mb-1.5 block';
+  const nonCompliantPicked = summary.byVendor.reduce((s, g) => s + g.nonCompliant, 0);
 
   return (
     <div className="p-4">
@@ -209,7 +209,7 @@ export default function RfqComparisonMatrix() {
           <div className="w-9 h-9 bg-[#a78bfa]/10 rounded-xl flex items-center justify-center"><BarChart3 size={18} className="text-[#a78bfa]" /></div>
           <div>
             <h2 className="text-[16px] font-bold text-[#e2e8f0]">Quotation Comparison</h2>
-            <p className="text-[11px] text-[#5a6878]">Compare vendor bids line-by-line · select a supplier to generate the PO</p>
+            <p className="text-[11px] text-[#5a6878]">Compare vendor bids line-by-line · award one vendor (best fit) or a vendor per line</p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -223,108 +223,156 @@ export default function RfqComparisonMatrix() {
           <h4 className="text-[10px] font-bold uppercase tracking-wider text-[#5a6878] mb-2">Select RFQ</h4>
           <div className="space-y-1.5">
             {rfqs.map(r => (
-              <button key={r.id} onClick={() => { setSelectedId(r.id); setSelectedVendor(null); }} className={`w-full text-left px-3 py-2 rounded-lg border transition-colors ${selectedId === r.id ? 'bg-[#a78bfa]/10 border-[#a78bfa]/40' : 'bg-[#0d1117] border-[#252e3a] hover:border-[#a78bfa]/30'}`}>
+              <button key={r.id} onClick={() => { setSelectedId(r.id); resetDecision(); }} className={`w-full text-left px-3 py-2 rounded-lg border transition-colors ${selectedId === r.id ? 'bg-[#a78bfa]/10 border-[#a78bfa]/40' : 'bg-[#0d1117] border-[#252e3a] hover:border-[#a78bfa]/30'}`}>
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-[#e2e8f0]">{r.rfqNo}</span>
                   <span className="text-[9px] px-1.5 py-0.5 rounded bg-[#252e3a] text-[#8899aa]">{r.bids.length} bids</span>
                 </div>
                 <div className="text-[9px] text-[#5a6878] truncate mt-0.5">{r.description}</div>
-                <div className="text-[9px] text-[#a78bfa] mt-0.5">{r.project} · {r.status}</div>
+                <div className="text-[9px] text-[#a78bfa] mt-0.5">{r.project} · {r.status}{r.purchaseOrders.length > 1 ? ` · ${r.purchaseOrders.length} POs` : ''}</div>
               </button>
             ))}
             {rfqs.length === 0 && <div className="text-[11px] text-[#5a6878] py-4 text-center">No RFQs yet — create one from Purchase Requisition (Convert to RFQ) or RFQ Management.</div>}
           </div>
         </div>
 
-        {/* Matrix + supplier cards */}
+        {/* Matrix + award panel */}
         <div className="lg:col-span-3 space-y-4">
           <div className="bg-[#161c24] border border-[#252e3a] rounded-xl overflow-hidden">
             {!selected ? (
               <div className="p-10 text-center text-[#5a6878] text-[12px]">Select an RFQ to compare bids.</div>
             ) : (
               <>
-                <div className="px-4 py-3 border-b border-[#252e3a] flex items-center justify-between">
+                <div className="px-4 py-3 border-b border-[#252e3a] flex items-center justify-between gap-3 flex-wrap">
                   <div>
                     <h3 className="text-[13px] font-bold text-[#e2e8f0]">{selected.rfqNo} — {selected.description}</h3>
                     <p className="text-[10px] text-[#5a6878]">{selected.project} · {selected.lineItems.length} line items</p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {hasPo && <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#00e676] bg-[#00e676]/10 px-3 py-1.5 rounded-lg"><ShieldCheck size={13} /> PO Generated</span>}
+                  <div className="flex items-center gap-2 flex-wrap justify-end">
+                    {pos.map(p => (
+                      <span key={p.id} className="flex items-center gap-1.5 text-[11px] font-bold text-[#00e676] bg-[#00e676]/10 px-3 py-1.5 rounded-lg" title={p.vendorName}>
+                        <ShieldCheck size={13} /> {p.poNo}{p.vendorName ? ` · ${p.vendorName}` : ''} · {p.status}
+                      </span>
+                    ))}
                     {!hasPo && isAwarded && <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg"><Clock size={13} /> Awarded · PO pending</span>}
-                    {winner && <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg"><Trophy size={13} /> Best: {vName(winner)}</div>}
+                    {!hasPo && fullQuoteHint && <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg" title="Lowest total among vendors who quoted every line compliantly — information only"><Trophy size={13} /> Lowest full quote: {vName(fullQuoteHint)}</div>}
                   </div>
                 </div>
+
+                {/* Award mode switch */}
+                {canAward && matrix.vendors.length > 0 && (
+                  <div className="px-4 py-2.5 border-b border-[#252e3a] flex items-center gap-3 flex-wrap">
+                    <span className="text-[9px] uppercase tracking-wider text-[#5a6878] font-semibold">Award</span>
+                    <div className="flex rounded-lg border border-[#252e3a] overflow-hidden">
+                      {([['single', 'Best fit — one vendor', User], ['line', 'Line-wise — vendor per line', Layers]] as const).map(([mode, label, Icon]) => (
+                        <button key={mode} onClick={() => { setAwardMode(mode); resetDecision(); }}
+                          className={`px-3 py-1.5 text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${awardMode === mode ? 'bg-[#a78bfa] text-[#0a0d12]' : 'text-[#8899aa] hover:text-[#e2e8f0]'}`}>
+                          <Icon size={12} /> {label}
+                        </button>
+                      ))}
+                    </div>
+                    <span className="text-[10px] text-[#5a6878]">
+                      {awardMode === 'single' ? 'Pick a supplier card below.' : 'Click a price in each row to award that line. Green marks the lowest compliant price, for reference.'}
+                    </span>
+                  </div>
+                )}
+
                 <div className="overflow-x-auto">
                   <table className="w-full text-[11px]">
                     <thead><tr className="border-b border-[#252e3a] bg-[#0a0d12]">
                       <th className="text-left py-3 px-4 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px]">Line Item</th>
                       {matrix.vendors.map((v, vi) => (
-                        <th key={`v-${vi}`} className="text-right px-3 py-3 text-[10px] font-bold text-[#e2e8f0]">{vName(v)}</th>
+                        <th key={`v-${vi}`} className="text-right px-3 py-3 text-[10px] font-bold text-[#e2e8f0]">
+                          {vName(v)}
+                          {!matrix.evals[v]?.fullCoverage && <div className="text-[8px] font-normal text-[#f5a623]">{matrix.evals[v]?.compliantLines}/{matrix.evals[v]?.totalLines} lines compliant</div>}
+                        </th>
                       ))}
+                      {(awardMode === 'line' || hasPo) && <th className="text-left px-3 py-3 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px]">Awarded to</th>}
                     </tr></thead>
                     <tbody className="divide-y divide-[#1a2028]">
-                      {matrix.rows.map(row => (
-                        <tr key={row.item.id} className="hover:bg-[#141920]">
-                          <td className="py-2.5 px-4">
-                            <div className="text-[#e2e8f0] font-semibold">{row.item.description}</div>
-                            <div className="text-[9px] text-[#5a6878]">Qty {row.item.qty} {row.item.unit}</div>
-                          </td>
-                          {matrix.vendors.map((v, vi) => {
-                            const c = row.vendors[v];
-                            return (
-                              <td key={`v-${vi}`} className="px-3 py-2.5 text-right">
-                                {c.bid ? (
-                                  <div>
-                                    <span className={`font-mono text-[11px] font-bold ${c.isLowest ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>
-                                      {c.isLowest && <Check size={10} className="inline mr-0.5" />}₹{(c.bid.unitPrice || 0).toLocaleString('en-IN')}
-                                    </span>
-                                    <div className="text-[8px] text-[#5a6878]">{c.bid.leadTime}d lead</div>
-                                  </div>
-                                ) : <span className="text-[#2e3a48]">—</span>}
+                      {matrix.rows.map(row => {
+                        const awardedTo = row.item.awardedVendorId ?? null;
+                        const chosen = awardMode === 'line' ? lineChoice[row.item.id] ?? null : (selectedVendor !== null && row.vendors[selectedVendor]?.bid ? selectedVendor : null);
+                        return (
+                          <tr key={row.item.id} className="hover:bg-[#141920]">
+                            <td className="py-2.5 px-4">
+                              <div className="text-[#e2e8f0] font-semibold">{row.item.description}</div>
+                              <div className="text-[9px] text-[#5a6878]">Qty {row.item.qty} {row.item.unit}</div>
+                            </td>
+                            {matrix.vendors.map((v, vi) => {
+                              const c = row.vendors[v];
+                              const isChosen = !hasPo && chosen === v;
+                              const isAwardedCell = awardedTo === v;
+                              const clickable = !!c.bid && canAward && awardMode === 'line';
+                              return (
+                                <td key={`v-${vi}`} className="px-2 py-1.5 text-right">
+                                  {c.bid ? (
+                                    <button type="button" disabled={!clickable} onClick={() => pickLine(row.item.id, v)}
+                                      className={`w-full text-right rounded-md px-2 py-1 border transition-colors ${isChosen || isAwardedCell ? 'border-[#a78bfa] bg-[#a78bfa]/10' : 'border-transparent'} ${clickable ? 'cursor-pointer hover:border-[#a78bfa]/50' : 'cursor-default'}`}>
+                                      <span className={`font-mono text-[11px] font-bold ${c.isLowest ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>
+                                        {c.isLowest && <Check size={10} className="inline mr-0.5" />}₹{(c.bid.unitPrice || 0).toLocaleString('en-IN')}
+                                      </span>
+                                      <div className="text-[8px] text-[#5a6878]">
+                                        {c.bid.leadTime}d lead{c.bid.compliant === false && <span className="text-[#ff3d3d]"> · non-compliant</span>}
+                                        {(isChosen || isAwardedCell) && <span className="text-[#a78bfa] font-bold"> · {isAwardedCell ? 'AWARDED' : 'SELECTED'}</span>}
+                                      </div>
+                                    </button>
+                                  ) : <span className="text-[#2e3a48] px-2">—</span>}
+                                </td>
+                              );
+                            })}
+                            {(awardMode === 'line' || hasPo) && (
+                              <td className="px-3 py-2.5 text-[10px]">
+                                {hasPo
+                                  ? (awardedTo !== null ? <span className="text-[#a78bfa] font-semibold">{vName(awardedTo)}</span> : <span className="text-[#5a6878]">not awarded</span>)
+                                  : (chosen !== null ? <span className="text-[#a78bfa] font-semibold">{vName(chosen)}</span> : <span className="text-[#5a6878]">not awarded</span>)}
                               </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
+                            )}
+                          </tr>
+                        );
+                      })}
                       <tr className="bg-[#0a0d12] border-t border-[#252e3a]">
-                        <td className="py-3 px-4 text-[10px] font-bold uppercase tracking-wider text-[#5a6878]">Total (qty × rate)</td>
-{matrix.vendors.map((v, vi) => (
-                          <td key={`v-${vi}`} className={`px-3 py-3 text-right font-mono text-[12px] font-bold ${matrix.totals[v] === totalLowest && winner === v ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>₹{(matrix.totals[v] || 0).toLocaleString('en-IN')}</td>
+                        <td className="py-3 px-4 text-[10px] font-bold uppercase tracking-wider text-[#5a6878]">Total if awarded all (qty × rate)</td>
+                        {matrix.vendors.map((v, vi) => (
+                          <td key={`v-${vi}`} className={`px-3 py-3 text-right font-mono text-[12px] font-bold ${fullQuoteHint === v ? 'text-[#00e676]' : 'text-[#e2e8f0]'}`}>{inr(matrix.evals[v]?.total || 0)}</td>
                         ))}
+                        {(awardMode === 'line' || hasPo) && <td />}
                       </tr>
                     </tbody>
                   </table>
                 </div>
                 {matrix.vendors.length === 0 && <div className="p-8 text-center text-[#5a6878] text-[11px]">No bids recorded for this RFQ yet — record responses in RFQ Management.</div>}
+                {hasPo && selected.awardNote && <div className="px-4 py-2.5 border-t border-[#252e3a] text-[10px] text-[#8899aa]"><span className="uppercase tracking-wider text-[#5a6878] font-semibold mr-2">Award note</span>{selected.awardNote}</div>}
               </>
             )}
           </div>
 
-          {/* Supplier cards — PDF: Select Supplier / Review Selection */}
-          {selected && matrix.vendors.length > 0 && (
+          {/* Best fit — supplier cards */}
+          {selected && matrix.vendors.length > 0 && canAward && awardMode === 'single' && (
             <div className="bg-[#161c24] border border-[#252e3a] rounded-xl p-4">
               <div className="flex items-center justify-between mb-3">
                 <h4 className="text-[10px] font-bold uppercase tracking-wider text-[#5a6878]">Select Supplier</h4>
-                <button onClick={openPoDialog} disabled={selectedVendor === null || hasPo}
-                  title={hasPo ? 'A Purchase Order already exists for this RFQ' : selectedVendor === null ? 'Select a supplier first' : undefined}
+                <button onClick={openPoDialog} disabled={selectedVendor === null}
+                  title={selectedVendor === null ? 'Select a supplier first' : undefined}
                   className="px-4 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-bold hover:bg-[#e8991a] transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
-                  <ShoppingCart size={13} /> {hasPo ? 'PO Already Generated' : 'Generate PO'}
+                  <ShoppingCart size={13} /> Generate PO
                 </button>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {matrix.vendors.map((v, vi) => {
-                  const score = vendorScore(selected, v);
-                  const leadDays = selected.bids.filter(b => b.vendorId === v).reduce((m, b) => Math.max(m, b.leadTime), 0);
+                  const ev = matrix.evals[v];
+                  const score = vendorScore(ev);
+                  const leadDays = ev?.maxLeadTime ?? 0;
                   const isSel = selectedVendor === v;
                   return (
-                    <button key={`v-${vi}`} onClick={() => setSelectedVendor(v)}
+                    <button key={`v-${vi}`} onClick={() => setSelectedVendor(isSel ? null : v)}
                       className={`text-left bg-[#0d1117] rounded-xl p-3.5 border transition-all ${isSel ? 'border-[#a78bfa] bg-[#a78bfa]/5 ring-1 ring-[#a78bfa]/40' : 'border-[#252e3a] hover:border-[#a78bfa]/40'}`}>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[12px] font-bold text-[#e2e8f0]">{vName(v)}</span>
                         {isSel ? (
                           <span className="flex items-center gap-1 text-[9px] font-bold text-[#0a0d12] bg-[#a78bfa] px-2 py-0.5 rounded"><Check size={10} /> SELECTED</span>
-                        ) : winner === v ? (
-                          <span className="flex items-center gap-1 text-[9px] font-bold text-[#f5a623] bg-[#f5a623]/15 px-2 py-0.5 rounded"><Trophy size={10} /> LOWEST</span>
+                        ) : fullQuoteHint === v ? (
+                          <span className="flex items-center gap-1 text-[9px] font-bold text-[#f5a623] bg-[#f5a623]/15 px-2 py-0.5 rounded"><Trophy size={10} /> LOWEST FULL QUOTE</span>
                         ) : null}
                       </div>
                       <div className="flex items-center gap-3 text-[9px] text-[#5a6878] mb-2">
@@ -333,8 +381,8 @@ export default function RfqComparisonMatrix() {
                         <span className="flex items-center gap-1"><Truck size={10} /> {selected.bids.find(b => b.vendorId === v)?.notes?.slice(0, 12) || 'Standard'}</span>
                       </div>
                       <div className="flex items-center justify-between">
-                        <span className="text-[9px] text-[#5a6878]">{selected.bids.filter(b => b.vendorId === v).length} of {selected.lineItems.length} items quoted</span>
-                        <span className="font-mono text-[13px] font-bold text-[#f5a623]">₹{(matrix.totals[v] || 0).toLocaleString('en-IN')}</span>
+                        <span className={`text-[9px] ${ev?.fullCoverage ? 'text-[#5a6878]' : 'text-[#f5a623]'}`}>{ev?.pricedLines ?? 0} of {selected.lineItems.length} items quoted{ev && ev.compliantLines < ev.pricedLines ? ` · ${ev.pricedLines - ev.compliantLines} non-compliant` : ''}</span>
+                        <span className="font-mono text-[13px] font-bold text-[#f5a623]">{inr(ev?.total || 0)}</span>
                       </div>
                     </button>
                   );
@@ -342,19 +390,71 @@ export default function RfqComparisonMatrix() {
               </div>
             </div>
           )}
+
+          {/* Line-wise — award summary */}
+          {selected && matrix.vendors.length > 0 && canAward && awardMode === 'line' && (
+            <div className="bg-[#161c24] border border-[#252e3a] rounded-xl p-4">
+              <div className="flex items-center justify-between mb-3 gap-3 flex-wrap">
+                <div>
+                  <h4 className="text-[10px] font-bold uppercase tracking-wider text-[#5a6878]">Line-wise award</h4>
+                  <p className="text-[10px] text-[#5a6878] mt-0.5">
+                    {selected.lineItems.length - summary.unallocated.length} of {selected.lineItems.length} lines awarded
+                    {summary.unallocated.length > 0 && <span className="text-[#f5a623]"> · {summary.unallocated.length} not awarded (left off every PO)</span>}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {Object.keys(lineChoice).length > 0 && <button onClick={() => setLineChoice({})} className="px-3 py-1.5 rounded-lg border border-[#252e3a] text-[#8899aa] text-[11px] hover:text-[#e2e8f0]">Clear</button>}
+                  <button onClick={openPoDialog} disabled={!summary.byVendor.length}
+                    className="px-4 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-bold hover:bg-[#e8991a] transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed">
+                    <ShoppingCart size={13} /> Generate {summary.byVendor.length || ''} PO{summary.byVendor.length === 1 ? '' : 's'}
+                  </button>
+                </div>
+              </div>
+              {summary.byVendor.length === 0 ? (
+                <div className="text-[11px] text-[#5a6878] py-3 text-center">No lines awarded yet — click a price in the matrix above.</div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {summary.byVendor.map(g => (
+                    <div key={g.vendorId} className="bg-[#0d1117] rounded-xl p-3.5 border border-[#a78bfa]/30">
+                      <div className="flex items-center justify-between mb-1.5">
+                        <span className="text-[12px] font-bold text-[#e2e8f0]">{vName(g.vendorId)}</span>
+                        <span className="text-[9px] text-[#a78bfa] font-bold">1 PO</span>
+                      </div>
+                      <div className="text-[9px] text-[#5a6878] mb-2">
+                        {g.lineItemIds.length} line{g.lineItemIds.length > 1 ? 's' : ''}: {g.lineItemIds.map(id => selected.lineItems.find(l => l.id === id)?.description).join(', ')}
+                        {g.nonCompliant > 0 && <span className="text-[#ff3d3d]"> · {g.nonCompliant} non-compliant</span>}
+                      </div>
+                      <div className="flex items-center justify-between text-[10px]"><span className="text-[#5a6878]">Subtotal</span><span className="font-mono text-[#e2e8f0]">{inr(g.subtotal)}</span></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {summary.byVendor.length > 0 && (
+                <div className="mt-3 flex items-center justify-end gap-4 text-[11px] flex-wrap">
+                  {fullQuoteHint !== null && summary.unallocated.length === 0 && (
+                    <span className="text-[#5a6878]">
+                      vs lowest full quote ({vName(fullQuoteHint)}): {' '}
+                      <span className={chosenPreTax <= hintPreTax ? 'text-[#00e676] font-semibold' : 'text-[#f5a623] font-semibold'}>
+                        {chosenPreTax <= hintPreTax ? `${inr(hintPreTax - chosenPreTax)} lower` : `${inr(chosenPreTax - hintPreTax)} higher`}
+                      </span>
+                    </span>
+                  )}
+                  <span className="text-[#8899aa]">Chosen subtotal <span className="font-mono font-bold text-[#f5a623] text-[13px]">{inr(chosenPreTax)}</span></span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
-      {/* ══════════════════════════════════════════════
-          Generate PO — PDF: Final Order Configuration + Financial Summary + Checklist
-         ══════════════════════════════════════════════ */}
+      {/* Generate PO(s) — shared order configuration, per-vendor freight, checklist */}
       <Dialog open={poOpen} onOpenChange={setPoOpen}>
         <DialogContent aria-describedby={undefined} className="bg-[#161c24] border border-[#252e3a] text-[#e2e8f0] sm:max-w-3xl max-h-[90vh] overflow-y-auto">
           <DialogHeader className="border-b border-[#252e3a] pb-4">
             <DialogTitle className="text-[#f5a623] text-[16px]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>
-              Final Order Configuration
+              Final Order Configuration — {summary.byVendor.length} PO{summary.byVendor.length === 1 ? '' : 's'}
             </DialogTitle>
-            <p className="text-[11px] text-[#5a6878] mt-1">{selected?.rfqNo} · {selectedVendor !== null ? vName(selectedVendor) : ''} · ₹{selectedTotal.toLocaleString('en-IN')}</p>
+            <p className="text-[11px] text-[#5a6878] mt-1">{selected?.rfqNo} · {summary.byVendor.map(g => vName(g.vendorId)).join(', ')} · {inr(summary.grandTotal)}</p>
           </DialogHeader>
           <div className="space-y-5 py-4">
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
@@ -395,42 +495,58 @@ export default function RfqComparisonMatrix() {
                 </select>
               </div>
               <div>
-                <label className={lbl}>Freight &amp; Handling (₹)</label>
-                <input type="number" min={0} value={poForm.freight} onChange={e => setPoForm({ ...poForm, freight: e.target.value === '' ? 0 : Number(e.target.value) })} className={inputCls} />
-              </div>
-              <div>
-                <label className={lbl}>VAT / GST (%)</label>
-                <input type="number" min={0} value={poForm.vatPercent} onChange={e => setPoForm({ ...poForm, vatPercent: e.target.value === '' ? 0 : Number(e.target.value) })} className={inputCls} />
+                <label className={lbl}>GST (%)</label>
+                <input type="number" min={0} max={100} value={poForm.vatPercent} onChange={e => setPoForm({ ...poForm, vatPercent: e.target.value === '' ? 0 : Number(e.target.value) })} className={inputCls} />
               </div>
             </div>
             <div>
               <label className={lbl}>Delivery / Special Instructions</label>
               <textarea rows={2} value={poForm.instructions} onChange={e => setPoForm({ ...poForm, instructions: e.target.value })} className={inputCls} placeholder="Deliver to Gate… site contact…" />
             </div>
+            <div>
+              <label className={lbl}>Award note (management decision)</label>
+              <textarea rows={2} value={poForm.awardNote} onChange={e => setPoForm({ ...poForm, awardNote: e.target.value })} className={inputCls} placeholder="e.g. Line 3 to V2 despite higher price: shorter lead time" />
+            </div>
 
-            {/* Financial Summary — PDF */}
+            {/* Financial summary — one block per PO, freight per vendor */}
             <div className="bg-[#0a0d12] rounded-lg p-4 border border-[#1a2028]">
               <div className="text-[9px] uppercase tracking-wider text-[#5a6878] font-semibold mb-3">Financial Summary</div>
-              <div className="space-y-1.5 text-[12px]">
-                <div className="flex justify-between"><span className="text-[#8899aa]">Subtotal</span><span className="font-mono text-[#e2e8f0]">₹{subtotal.toLocaleString('en-IN')}</span></div>
-                <div className="flex justify-between"><span className="text-[#8899aa]">Freight &amp; Handling</span><span className="font-mono text-[#e2e8f0]">₹{freight.toLocaleString('en-IN')}</span></div>
-                <div className="flex justify-between"><span className="text-[#8899aa]">VAT / GST ({poForm.vatPercent}%)</span><span className="font-mono text-[#e2e8f0]">₹{vat.toLocaleString('en-IN')}</span></div>
-                <div className="flex justify-between border-t border-[#252e3a] pt-1.5 mt-1.5"><span className="text-[11px] font-bold text-[#f5a623] uppercase tracking-wider">PO Total</span><span className="font-mono text-[14px] font-bold text-[#f5a623]">₹{poTotal.toLocaleString('en-IN')}</span></div>
+              <div className="space-y-3">
+                {summary.byVendor.map(g => (
+                  <div key={g.vendorId} className="border border-[#1a2028] rounded-lg p-3">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[12px] font-bold text-[#e2e8f0]">{vName(g.vendorId)}</span>
+                      <span className="text-[10px] text-[#5a6878]">{g.lineItemIds.length} line{g.lineItemIds.length > 1 ? 's' : ''}</span>
+                    </div>
+                    <div className="space-y-1 text-[11px]">
+                      <div className="flex justify-between"><span className="text-[#8899aa]">Subtotal</span><span className="font-mono text-[#e2e8f0]">{inr(g.subtotal)}</span></div>
+                      <div className="flex justify-between items-center gap-3">
+                        <span className="text-[#8899aa]">Freight &amp; Handling (₹)</span>
+                        <input type="number" min={0} value={freightByVendor[g.vendorId] ?? ''} placeholder="0"
+                          onChange={e => setFreightByVendor(prev => ({ ...prev, [g.vendorId]: e.target.value === '' ? 0 : Math.max(0, Number(e.target.value)) }))}
+                          className="w-28 bg-[#0d1117] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-right font-mono text-[#e2e8f0] focus:border-[#a78bfa] focus:outline-none" />
+                      </div>
+                      <div className="flex justify-between"><span className="text-[#8899aa]">GST ({taxPercent}%)</span><span className="font-mono text-[#e2e8f0]">{inr(g.tax)}</span></div>
+                      <div className="flex justify-between border-t border-[#252e3a] pt-1 mt-1"><span className="font-semibold text-[#e2e8f0]">PO Total</span><span className="font-mono font-bold text-[#e2e8f0]">{inr(g.total)}</span></div>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex justify-between border-t border-[#252e3a] pt-2"><span className="text-[11px] font-bold text-[#f5a623] uppercase tracking-wider">Total across {summary.byVendor.length} PO{summary.byVendor.length === 1 ? '' : 's'}</span><span className="font-mono text-[14px] font-bold text-[#f5a623]">{inr(summary.grandTotal)}</span></div>
               </div>
             </div>
 
-            {/* Workbench Checklist — PDF */}
+            {/* Checklist */}
             <div className="bg-[#0a0d12] rounded-lg p-4 border border-[#1a2028]">
               <div className="text-[9px] uppercase tracking-wider text-[#5a6878] font-semibold mb-2.5">Workbench Checklist</div>
               <div className="space-y-1.5 text-[11px]">
                 {[
                   { ok: !!poForm.siteId && !!poForm.jobCode, label: 'Site & job code assigned' },
-                  { ok: selectedBidCount >= (selected?.lineItems.length || 1), label: `Supplier quoted all ${selected?.lineItems.length || 0} line items` },
-                  { ok: poTotal > 0, label: 'Price within PR budget (PR match)' },
+                  { ok: summary.unallocated.length === 0, label: summary.unallocated.length === 0 ? `All ${selected?.lineItems.length || 0} lines awarded` : `${summary.unallocated.length} line(s) not awarded: they will not go on any PO` },
+                  { ok: nonCompliantPicked === 0, label: nonCompliantPicked === 0 ? 'All awarded lines are compliant' : `${nonCompliantPicked} awarded line(s) are marked non-compliant` },
                 ].map(c => (
                   <div key={c.label} className="flex items-center gap-2">
                     <Check size={12} className={c.ok ? 'text-[#00e676]' : 'text-[#2e3a48]'} />
-                    <span className={c.ok ? 'text-[#e2e8f0]' : 'text-[#5a6878]'}>{c.label}</span>
+                    <span className={c.ok ? 'text-[#e2e8f0]' : 'text-[#f5a623]'}>{c.label}</span>
                   </div>
                 ))}
               </div>
@@ -438,13 +554,24 @@ export default function RfqComparisonMatrix() {
           </div>
           <DialogFooter className="border-t border-[#252e3a] pt-4">
             <button onClick={() => setPoOpen(false)} className="h-9 px-4 rounded-lg border border-[#252e3a] text-[#8899aa] hover:text-[#e2e8f0] transition-all text-[11px] font-medium">Cancel</button>
-            <button onClick={generatePO} disabled={poSaving}
+            <button onClick={generatePOs} disabled={poSaving || !summary.byVendor.length}
               className="h-9 px-4 rounded-lg bg-[#f5a623] text-[#0a0d12] hover:bg-[#e8991a] transition-all text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50">
-              {poSaving ? <Loader2 size={13} className="animate-spin" /> : <ShoppingCart size={13} />} Dispatch PO
+              {poSaving ? <Loader2 size={13} className="animate-spin" /> : <ShoppingCart size={13} />} Dispatch {summary.byVendor.length} PO{summary.byVendor.length === 1 ? '' : 's'}
             </button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>
   );
+}
+
+function toRfq(r: any): RFQ {
+  return {
+    id: r.id, rfqNo: r.rfqNo, description: r.description || '', project: r.project || '', status: r.status || '',
+    vendorIds: r.vendorIds || [], awardNote: r.awardNote ?? null, purchaseOrders: r.purchaseOrders || [],
+    lineItems: (r.lineItems || [])
+      .map((li: LineItem) => ({ id: li.id, description: li.description, qty: li.qty, unit: li.unit, awardedVendorId: li.awardedVendorId ?? null, awardedPoId: li.awardedPoId ?? null }))
+      .sort((a: LineItem, b: LineItem) => a.id - b.id),
+    bids: (r.bids || []).map((b: Bid) => ({ id: b.id, vendorId: b.vendorId, lineItemId: b.lineItemId, unitPrice: b.unitPrice, leadTime: b.leadTime, notes: b.notes, compliant: b.compliant })),
+  };
 }

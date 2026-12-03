@@ -283,6 +283,7 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'financial-reports', icon: 'PieChart', label: 'Financial Reports', section: 'Reports & Analysis' },
   ],
   'petty-cash': [
+    { id: 'fin-fund-master', icon: 'PiggyBank', label: 'Fund Master', section: 'Petty Cash' },
     { id: 'fin-petty-cash-custodian', icon: 'Wallet', label: 'Custodian Dashboard', section: 'Petty Cash' },
     { id: 'fin-petty-cash', icon: 'Wallet', label: 'Vouchers', section: 'Petty Cash' },
     { id: 'fin-petty-cash-approval-queue', icon: 'ListChecks', label: 'Approval Queue', section: 'Petty Cash' },
@@ -290,7 +291,6 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'fin-petty-cash-fund-allocation', icon: 'Landmark', label: 'Fund Allocation', section: 'Petty Cash' },
     { id: 'fin-petty-cash-ledger', icon: 'BookOpen', label: 'Ledger', section: 'Petty Cash' },
     { id: 'fin-petty-cash-reconciliation', icon: 'Scale', label: 'Reconciliation', section: 'Petty Cash' },
-    { id: 'fin-fund-master', icon: 'PiggyBank', label: 'Fund Master', section: 'Petty Cash' },
     { id: 'fin-cash-request', icon: 'Banknote', label: 'Cash Requests', section: 'Petty Cash' },
   ],
   mis: [
@@ -541,7 +541,7 @@ export const EXPANDABLE_WITH_PAGE = ['hrms', 'organization', 'finance-accounts',
 // Main modules kept out of the dashboard tile grid. They stay routable (and
 // keep their sub-modules) so existing links and grants still work — they just
 // no longer get a top-level tile.
-export const HIDDEN_MAIN_MODULES: string[] = ['hrms', 'finance-accounts'];
+export const HIDDEN_MAIN_MODULES: string[] = ['hrms'];
 
 // Build a quick lookup for main module icons/labels
 const MAIN_MODULE_MAP: Record<string, NavItem> = {};

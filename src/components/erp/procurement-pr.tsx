@@ -513,7 +513,7 @@ export default function ProcurementPR() {
         const updated = { ...json.pr, approvalChain: json.pr.approvals || [] };
         setRecords(prev => prev.map(r => r.id === updated.id ? updated : r));
         if (detailPR && detailPR.id === updated.id) setDetailPR(updated);
-        toast.success(`Converted to ${json.data.rfqNo} — open Quotation Comparison to select a supplier`);
+        toast.success(`Converted to ${json.data.rfqNo} (Draft) — open RFQ Management to invite vendors and send it`);
       } else {
         toast.error(json.error || 'Failed to convert PR');
       }

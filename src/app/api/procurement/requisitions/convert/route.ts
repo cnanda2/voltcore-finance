@@ -5,8 +5,9 @@ import { nextSeriesCode, withCodeRetry } from '@/lib/auto-number'
 export const dynamic = 'force-dynamic'
 
 // Convert an Approved purchase requisition into an RFQ (line items copied over).
-// PR status becomes 'Converted to RFQ/PO' — the next flow step is the
-// Quotation Comparison screen where a supplier is selected and a PO is generated.
+// PR status becomes 'Converted to RFQ/PO'. The RFQ starts as a Draft with no
+// vendors: the next step is RFQ Management (invite vendors, send, record bids),
+// then Quotation Comparison to award it and raise the PO.
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()

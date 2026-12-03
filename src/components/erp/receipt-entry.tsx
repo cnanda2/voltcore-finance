@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { ArrowUpCircle, Plus, RefreshCw, IndianRupee, Banknote, Trash2, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCurrentUserEmail } from '@/lib/current-user';
@@ -83,6 +83,21 @@ export default function ReceiptEntry() {
   useEffect(() => { fetchData(); }, []);
 
   const tc = useTableControls(rows, (r) => `${r.receiptNo} ${r.partyName} ${r.invoiceRef || ''} ${r.bankRef || ''} ${r.jobCode || ''} ${r.status}`);
+
+  // Tally-style day book: group the page's receipt vouchers by receipt date.
+  const receiptRegister = (() => {
+    const map = new Map<string, Receipt[]>();
+    for (const r of tc.pageItems) {
+      const d = r.receiptDate || '—';
+      const arr = map.get(d) || [];
+      arr.push(r);
+      map.set(d, arr);
+    }
+    return [...map.entries()]
+      .map(([date, receipts]) => ({ date, receipts, amount: receipts.reduce((s, r) => s + Number(r.amount || 0), 0) }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  })();
+  const receiptRegisterTotal = receiptRegister.reduce((s, g) => s + g.amount, 0);
   const postedTotal = rows.filter((receipt) => receipt.status === 'Posted').reduce((sum, receipt) => sum + receipt.amount, 0);
   const availableInvoices = useMemo(() => invoices.filter((invoice) =>
     String(invoice.partyId) === form.partyId && invoiceOutstanding(invoice) > 0 && !['Draft', 'Rejected'].includes(invoice.status)
@@ -301,26 +316,36 @@ export default function ReceiptEntry() {
                 <th key={heading} className="text-left px-3 py-3 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px]">{heading}</th>
               ))}
             </tr></thead>
-            <tbody className="divide-y divide-[#1a2028]">
-              {tc.pageItems.map((receipt) => (
-                <tr key={receipt.id} className="hover:bg-[#1a2028] transition-colors">
-                  <td className="px-3 py-3 text-[#e2e8f0] font-semibold">{receipt.receiptNo}</td>
-                  <td className="px-3 py-3 text-[#8899aa]">{receipt.receiptDate}</td>
-                  <td className="px-3 py-3 text-[#e2e8f0]">{receipt.partyName}</td>
-                  <td className="px-3 py-3 text-[#8899aa]">{receipt.allocations?.map((allocation) => allocation.invoice?.invoiceNo).filter(Boolean).join(', ') || receipt.invoiceRef || '—'}</td>
-                  <td className="px-3 py-3 text-[#8899aa]">{receipt.mode}</td>
-                  <td className="px-3 py-3 text-[#8899aa]">{receipt.bankRef || '—'}</td>
-                  <td className="px-3 py-3 text-[#00e676] font-mono font-semibold">{currency(receipt.amount)}</td>
-                  <td className="px-3 py-3"><span className={`px-2 py-1 rounded text-[9px] font-semibold ${receipt.status === 'Posted' ? 'bg-[#00e676]/10 text-[#00e676]' : 'bg-[#f5a623]/10 text-[#f5a623]'}`}>{receipt.status}</span></td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-2">
-                      {receipt.status === 'Draft' && <button onClick={() => post(receipt.id)} disabled={postingId === receipt.id} title="Finance post" className="text-[#00e676] hover:text-white disabled:opacity-50"><CheckCircle2 size={14} /></button>}
-                      {(receipt.status === 'Draft' || receipt.status === 'Rejected') && <button onClick={() => del(receipt)} title="Delete draft" className="text-[#ff3d3d]/70 hover:text-[#ff3d3d]"><Trash2 size={13} /></button>}
-                    </div>
-                  </td>
-                </tr>
+            <tbody>
+              {receiptRegister.map(g => (
+                <Fragment key={g.date}>
+                  <tr className="bg-[#0a0d12] border-y border-[#252e3a]">
+                    <td colSpan={6} className="px-3 py-1.5"><span className="font-mono font-semibold text-[#f5a623]">{g.date}</span><span className="ml-2 text-[10px] text-[#5a6878]">{g.receipts.length} receipt{g.receipts.length !== 1 ? 's' : ''}</span></td>
+                    <td className="px-3 py-1.5 text-right font-mono text-[10px] text-[#8899aa]">Cr {currency(g.amount)}</td>
+                    <td colSpan={2} />
+                  </tr>
+                  {g.receipts.map((receipt) => (
+                    <tr key={receipt.id} className="hover:bg-[#1a2028] transition-colors border-b border-[#1a2028]">
+                      <td className="px-3 py-3 text-[#e2e8f0] font-semibold">{receipt.receiptNo}</td>
+                      <td className="px-3 py-3 text-[#8899aa]">{receipt.receiptDate}</td>
+                      <td className="px-3 py-3 text-[#e2e8f0]">{receipt.partyName}</td>
+                      <td className="px-3 py-3 text-[#8899aa]">{receipt.allocations?.map((allocation) => allocation.invoice?.invoiceNo).filter(Boolean).join(', ') || receipt.invoiceRef || '—'}</td>
+                      <td className="px-3 py-3 text-[#8899aa]">{receipt.mode}</td>
+                      <td className="px-3 py-3 text-[#8899aa]">{receipt.bankRef || '—'}</td>
+                      <td className="px-3 py-3 text-right text-[#00e676] font-mono font-semibold">{currency(receipt.amount)}</td>
+                      <td className="px-3 py-3"><span className={`px-2 py-1 rounded text-[9px] font-semibold ${receipt.status === 'Posted' ? 'bg-[#00e676]/10 text-[#00e676]' : 'bg-[#f5a623]/10 text-[#f5a623]'}`}>{receipt.status}</span></td>
+                      <td className="px-3 py-3">
+                        <div className="flex items-center gap-2">
+                          {receipt.status === 'Draft' && <button onClick={() => post(receipt.id)} disabled={postingId === receipt.id} title="Finance post" className="text-[#00e676] hover:text-white disabled:opacity-50"><CheckCircle2 size={14} /></button>}
+                          {(receipt.status === 'Draft' || receipt.status === 'Rejected') && <button onClick={() => del(receipt)} title="Delete draft" className="text-[#ff3d3d]/70 hover:text-[#ff3d3d]"><Trash2 size={13} /></button>}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </Fragment>
               ))}
               {tc.pageItems.length === 0 && <tr><td colSpan={9} className="px-3 py-8 text-center text-[#5a6878]">No receipts found.</td></tr>}
+              <tr className="bg-[#0f1318] border-t border-[#252e3a] font-semibold"><td colSpan={6} className="px-3 py-2 text-[10px] uppercase tracking-wider text-[#5a6878]">Register total · {tc.pageItems.length} receipt{tc.pageItems.length !== 1 ? 's' : ''}</td><td className="px-3 py-2 text-right font-mono text-[#e2e8f0]">{currency(receiptRegisterTotal)}</td><td colSpan={2} /></tr>
             </tbody>
           </table>
         </div>

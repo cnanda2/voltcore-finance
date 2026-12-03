@@ -1,171 +1,195 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
-import { remapDanglingBids } from '@/lib/rfq-bid-repair'
+import { MANUAL_TRANSITIONS, OPEN_FOR_BIDS } from '@/lib/rfq-evaluation'
 
 export const dynamic = 'force-dynamic'
 
-const INCLUDE = { lineItems: true, bids: true }
+const INCLUDE = { lineItems: true, bids: true, purchaseOrders: { select: { id: true, poNo: true, status: true, vendorName: true, totalAmount: true } } }
 
+const fail = (error: string, status = 400, code?: string, extra?: Record<string, unknown>) =>
+  NextResponse.json({ success: false, error, ...(code ? { code } : {}), ...(extra ?? {}) }, { status })
+
+/** End of the deadline day, so a bid recorded on the deadline date is on time. */
+const deadlinePassed = (deadline: Date) => {
+  const end = new Date(deadline)
+  end.setUTCHours(23, 59, 59, 999)
+  return Date.now() > end.getTime()
+}
+
+// PUT /api/procurement/rfqs/:id
+//
+// Two modes:
+//  1. { vendorBidVendorId, bids, allowLate? } — record (replace) one vendor's response.
+//  2. RFQ header / line items / invited vendors / manual status change.
+//     Edits that would delete recorded bids (removing a line item or un-inviting
+//     a vendor who responded) are refused with code BIDS_WOULD_BE_DROPPED until
+//     the caller resends with confirmDropBids: true.
 export async function PUT(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
     const rfqId = Number(id)
+    if (!Number.isInteger(rfqId)) return fail('Invalid id')
     const body = await request.json()
-    const { lineItems, bids, vendorIds, vendorBidVendorId, ...raw } = body
+    const { lineItems, bids, vendorIds, vendorBidVendorId, allowLate, confirmDropBids, ...raw } = body
     const pdb = getDbForRequest(request)
-    const current = await pdb.finRFQ.findUnique({ where: { id: rfqId } })
-    if (!current) return NextResponse.json({ success: false, error: 'RFQ not found' }, { status: 404 })
-    if (Array.isArray(bids) && bids.some((b: any) => {
-      const leadTime = b.leadTime == null ? 0 : Number(b.leadTime)
-      return !Number.isInteger(leadTime) || leadTime < 0
-    })) {
-      return NextResponse.json({ success: false, error: 'Lead time must be a non-negative whole number of days' }, { status: 400 })
-    }
+    const current = await pdb.finRFQ.findUnique({ where: { id: rfqId }, include: { bids: true } })
+    if (!current) return fail('RFQ not found', 404)
+
+    // ── Mode 1: record one vendor's response ─────────────────────────────
     if (vendorBidVendorId !== undefined) {
       const vendorId = Number(vendorBidVendorId)
-      if (!Number.isInteger(vendorId) || vendorId <= 0) {
-        return NextResponse.json({ success: false, error: 'Invalid vendor for RFQ response' }, { status: 400 })
-      }
-      if (!Array.isArray(bids) || bids.length === 0) {
-        return NextResponse.json({ success: false, error: 'Enter a priced response for at least one line item' }, { status: 400 })
+      if (!Number.isInteger(vendorId) || vendorId <= 0) return fail('Invalid vendor for RFQ response')
+      if (!OPEN_FOR_BIDS.includes(current.status)) return fail(`Responses cannot be recorded on a ${current.status} RFQ`, 409)
+      if (!current.vendorIds.includes(vendorId)) return fail('This vendor was not invited to the RFQ — invite them first')
+      if (!Array.isArray(bids) || bids.length === 0) return fail('Enter a priced response for at least one line item')
+      if (deadlinePassed(current.responseDeadline) && allowLate !== true) {
+        return fail('The response deadline has passed', 409, 'PAST_DEADLINE')
       }
 
-      const lineItems = await pdb.finRFQLineItem.findMany({ where: { rfqId }, select: { id: true } })
-      const lineItemIds = new Set(lineItems.map(item => item.id))
-      const bidRows: Array<{
-        rfqId: number
-        vendorId: number
-        lineItemId: number
-        unitPrice: number
-        leadTime: number
-        notes: string | null
-        compliant: boolean
-      }> = []
+      const lineItemRows = await pdb.finRFQLineItem.findMany({ where: { rfqId }, select: { id: true } })
+      const lineItemIds = new Set(lineItemRows.map(item => item.id))
+      const seen = new Set<number>()
+      const bidRows: Array<{ rfqId: number; vendorId: number; lineItemId: number; unitPrice: number; leadTime: number; notes: string | null; compliant: boolean }> = []
       for (const bid of bids) {
         const lineItemId = Number(bid.lineItemId)
         const unitPrice = Number(bid.unitPrice)
         const leadTime = bid.leadTime == null ? 0 : Number(bid.leadTime)
-        if (!lineItemIds.has(lineItemId)) {
-          return NextResponse.json({ success: false, error: 'Response contains a line item that does not belong to this RFQ' }, { status: 400 })
-        }
-        if (Number(bid.vendorId) !== vendorId) {
-          return NextResponse.json({ success: false, error: 'Response vendor does not match the selected vendor' }, { status: 400 })
-        }
-        if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
-          return NextResponse.json({ success: false, error: 'Unit price must be greater than zero' }, { status: 400 })
-        }
-        if (!Number.isInteger(leadTime) || leadTime < 0) {
-          return NextResponse.json({ success: false, error: 'Lead time must be a non-negative whole number of days' }, { status: 400 })
-        }
-        bidRows.push({
-          rfqId,
-          vendorId,
-          lineItemId,
-          unitPrice,
-          leadTime,
-          notes: bid.notes || null,
-          compliant: bid.compliant !== false,
-        })
+        if (!lineItemIds.has(lineItemId)) return fail('Response contains a line item that does not belong to this RFQ')
+        if (seen.has(lineItemId)) return fail('Response contains the same line item twice')
+        seen.add(lineItemId)
+        if (Number(bid.vendorId) !== vendorId) return fail('Response vendor does not match the selected vendor')
+        if (!Number.isFinite(unitPrice) || unitPrice <= 0) return fail('Unit price must be greater than zero')
+        if (!Number.isInteger(leadTime) || leadTime < 0) return fail('Lead time must be a non-negative whole number of days')
+        bidRows.push({ rfqId, vendorId, lineItemId, unitPrice, leadTime, notes: bid.notes || null, compliant: bid.compliant !== false })
       }
 
-      // Recording a quote moves an open RFQ to "Responses Received", but must
-      // never regress one that is already Awarded or Cancelled.
-      const nextStatus = current.status === 'Awarded' || current.status === 'Cancelled' ? current.status : 'Responses Received'
       await pdb.$transaction(async tx => {
         await tx.finRFQBid.deleteMany({ where: { rfqId, vendorId } })
         await tx.finRFQBid.createMany({ data: bidRows })
-        await tx.finRFQ.update({ where: { id: rfqId }, data: { status: nextStatus } })
+        if (current.status !== 'Responses Received') {
+          await tx.finRFQ.update({ where: { id: rfqId }, data: { status: 'Responses Received' } })
+        }
       })
       const record = await pdb.finRFQ.findUnique({ where: { id: rfqId }, include: INCLUDE })
       return NextResponse.json({ success: true, data: record })
     }
 
-    // Only persist fields the RFQ form owns; never echo back id/timestamps/rfqNo.
+    if (bids !== undefined) return fail('Bids are recorded one vendor at a time — send vendorBidVendorId with the bids')
+
+    // ── Mode 2: edit the RFQ ─────────────────────────────────────────────
+    const locked = current.status === 'Awarded' || current.status === 'Cancelled'
     const data: any = {}
     if (raw.description !== undefined) data.description = raw.description
     if (raw.issueDate) data.issueDate = new Date(raw.issueDate)
     if (raw.responseDeadline) data.responseDeadline = new Date(raw.responseDeadline)
+    if ((data.issueDate && isNaN(data.issueDate.getTime())) || (data.responseDeadline && isNaN(data.responseDeadline.getTime()))) {
+      return fail('Invalid issue date or response deadline')
+    }
     if (data.issueDate || data.responseDeadline) {
       const effectiveIssue = data.issueDate ?? current.issueDate
       const effectiveDeadline = data.responseDeadline ?? current.responseDeadline
-      if (effectiveDeadline < effectiveIssue) return NextResponse.json({ success: false, error: 'Response deadline cannot be before the issue date' }, { status: 400 })
+      if (effectiveDeadline < effectiveIssue) return fail('Response deadline cannot be before the issue date')
     }
     if (raw.project !== undefined) data.project = raw.project
     if (raw.notes !== undefined) data.notes = raw.notes
-    if (raw.status !== undefined) data.status = raw.status
-    if (Array.isArray(vendorIds)) data.vendorIds = vendorIds.map(Number).filter(Number.isFinite)
 
-    // Update line items in place so their ids survive; bids point at those ids.
-    const idMap = new Map<number, number>()
-    const keepIds = new Set<number>()
+    // Manual status changes follow the workflow; Awarded is only reachable
+    // through POST /api/procurement/rfqs/:id/award, which also raises the PO.
+    if (raw.status !== undefined && raw.status !== current.status) {
+      if (raw.status === 'Awarded') return fail('Award an RFQ with the Create PO action — it raises the PO and marks the RFQ Awarded together', 409)
+      const allowed = MANUAL_TRANSITIONS[current.status] ?? []
+      if (!allowed.includes(raw.status)) return fail(`Cannot change status from ${current.status} to ${raw.status}`, 409)
+      data.status = raw.status
+    }
+
     const lineItemsTouched = Array.isArray(lineItems)
-    if (lineItemsTouched) {
-      const existing = await pdb.finRFQLineItem.findMany({ where: { rfqId }, select: { id: true } })
-      const existingIds = new Set(existing.map(e => e.id))
-      for (const li of lineItems) {
-        if (!li.description) continue
-        const incomingId = Number(li.id)
-        const fields = { description: li.description, qty: Number(li.qty) || 0, unit: li.unit || 'Nos' }
-        if (Number.isFinite(incomingId) && existingIds.has(incomingId)) {
-          await pdb.finRFQLineItem.update({ where: { id: incomingId }, data: fields })
-          keepIds.add(incomingId)
-        } else {
-          const created = await pdb.finRFQLineItem.create({ data: { ...fields, rfqId } })
-          keepIds.add(created.id)
-          if (Number.isFinite(incomingId)) idMap.set(incomingId, created.id)
+    const vendorsTouched = Array.isArray(vendorIds)
+    if (locked && (lineItemsTouched || vendorsTouched || data.issueDate || data.responseDeadline)) {
+      return fail(`A ${current.status} RFQ cannot have its dates, vendors or line items changed`, 409)
+    }
+
+    const nextVendorIds: number[] = vendorsTouched
+      ? [...new Set<number>(vendorIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))]
+      : current.vendorIds
+    if (vendorsTouched) data.vendorIds = nextVendorIds
+
+    // Work out which existing line items survive the edit (matched by id).
+    const existingLines = await pdb.finRFQLineItem.findMany({ where: { rfqId }, select: { id: true } })
+    const existingIds = new Set(existingLines.map(e => e.id))
+    const incoming = lineItemsTouched
+      ? lineItems
+          .filter((li: any) => String(li?.description ?? '').trim())
+          .map((li: any) => ({
+            id: Number(li.id),
+            fields: { description: String(li.description).trim(), qty: Number(li.qty) || 0, unit: li.unit || 'Nos' },
+          }))
+      : []
+    const keptIds = new Set<number>(incoming.filter((li: { id: number }) => existingIds.has(li.id)).map((li: { id: number }) => li.id))
+    const removedLineIds = lineItemsTouched ? [...existingIds].filter(x => !keptIds.has(x)) : []
+
+    if (data.status === 'Sent') {
+      const lineCount = lineItemsTouched ? incoming.length : existingIds.size
+      if (nextVendorIds.length === 0 || lineCount === 0) {
+        return fail('An RFQ needs at least one invited vendor and one line item before it is Sent')
+      }
+    }
+
+    // Bids that this edit would delete.
+    const droppedBids = current.bids.filter(b =>
+      removedLineIds.includes(b.lineItemId) || (vendorsTouched && !nextVendorIds.includes(b.vendorId)),
+    )
+    if (droppedBids.length && confirmDropBids !== true) {
+      const lines = new Set(droppedBids.filter(b => removedLineIds.includes(b.lineItemId)).map(b => b.lineItemId)).size
+      const vendors = new Set(droppedBids.filter(b => vendorsTouched && !nextVendorIds.includes(b.vendorId)).map(b => b.vendorId)).size
+      const parts = [
+        lines ? `${lines} removed line item${lines > 1 ? 's' : ''}` : '',
+        vendors ? `${vendors} un-invited vendor${vendors > 1 ? 's' : ''}` : '',
+      ].filter(Boolean).join(' and ')
+      return fail(`This edit deletes ${droppedBids.length} recorded bid${droppedBids.length > 1 ? 's' : ''} (${parts}).`, 409, 'BIDS_WOULD_BE_DROPPED', { droppedBids: droppedBids.length })
+    }
+
+    const record = await pdb.$transaction(async tx => {
+      if (lineItemsTouched) {
+        // Update in place so ids survive; bids point at those ids.
+        for (const li of incoming) {
+          if (keptIds.has(li.id)) await tx.finRFQLineItem.update({ where: { id: li.id }, data: li.fields })
+          else await tx.finRFQLineItem.create({ data: { ...li.fields, rfqId } })
         }
       }
-      const removed = [...existingIds].filter(x => !keepIds.has(x))
-      if (removed.length) {
-        await pdb.finRFQBid.deleteMany({ where: { rfqId, lineItemId: { in: removed } } })
-        await pdb.finRFQLineItem.deleteMany({ where: { id: { in: removed } } })
+      if (droppedBids.length) await tx.finRFQBid.deleteMany({ where: { id: { in: droppedBids.map(b => b.id) } } })
+      if (removedLineIds.length) await tx.finRFQLineItem.deleteMany({ where: { id: { in: removedLineIds } } })
+
+      // Once every response has been removed, an RFQ is back to waiting for quotes.
+      if (droppedBids.length && data.status === undefined && current.status === 'Responses Received') {
+        const remaining = await tx.finRFQBid.count({ where: { rfqId } })
+        if (remaining === 0) data.status = 'Sent'
       }
-    }
-
-    if (Array.isArray(bids)) {
-      // Re-link any bid the caller still carries against a stale line-item id
-      // (edits used to recreate line items) instead of silently dropping it.
-      const liveItems = lineItemsTouched
-        ? [...keepIds].map(id => ({ id }))
-        : await pdb.finRFQLineItem.findMany({ where: { rfqId }, select: { id: true } })
-      remapDanglingBids(liveItems, bids)
-      const bidRows = bids.flatMap((b: any) => {
-        if (b.vendorId === undefined && !b.vendorName) return []
-        const rawLineId = Number(b.lineItemId)
-        const lineItemId = idMap.get(rawLineId) ?? (Number.isFinite(rawLineId) ? rawLineId : 0)
-        if (lineItemsTouched && lineItemId !== 0 && !keepIds.has(lineItemId)) return []
-        return [{
-          rfqId,
-          vendorId: Number(b.vendorId) || b.vendorIdInt || (b.vendorName ? Math.abs(hash(b.vendorName)) : 0),
-          lineItemId,
-          unitPrice: Number(b.unitPrice) || 0,
-          leadTime: Number(b.leadTime) || 0,
-          notes: b.notes || null,
-          compliant: b.compliant !== false,
-        }]
-      })
-      await pdb.$transaction(async tx => {
-        await tx.finRFQBid.deleteMany({ where: { rfqId } })
-        for (const bid of bidRows) await tx.finRFQBid.create({ data: bid })
-      })
-    }
-
-    const record = await pdb.finRFQ.update({ where: { id: rfqId }, data, include: INCLUDE })
+      return tx.finRFQ.update({ where: { id: rfqId }, data, include: INCLUDE })
+    })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
     console.error('Error updating RFQ:', error)
-    return NextResponse.json({ success: false, error: 'Failed to update' }, { status: 500 })
+    return fail('Failed to update', 500)
   }
 }
 
+// An RFQ that has been awarded (or has a PO raised from it) is part of the
+// purchase audit trail and cannot be deleted — cancel the PO instead.
 export async function DELETE(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await ctx.params
     const rfqId = Number(id)
-    if (!Number.isFinite(rfqId)) return NextResponse.json({ success: false, error: 'Invalid id' }, { status: 400 })
+    if (!Number.isFinite(rfqId)) return fail('Invalid id')
     const pdb = getDbForRequest(request)
-    const existing = await pdb.finRFQ.findUnique({ where: { id: rfqId }, select: { id: true } })
-    if (!existing) return NextResponse.json({ success: false, error: 'RFQ not found' }, { status: 404 })
+    const existing = await pdb.finRFQ.findUnique({ where: { id: rfqId }, select: { id: true, status: true, rfqNo: true } })
+    if (!existing) return fail('RFQ not found', 404)
+    const po = await pdb.finPurchaseOrder.findFirst({
+      where: { OR: [{ rfqId }, { descriptionOfWork: { startsWith: `${existing.rfqNo} — ` } }] },
+      select: { poNo: true },
+    })
+    if (existing.status === 'Awarded' || po) {
+      return fail(`${existing.rfqNo} has been awarded${po ? ` (PO ${po.poNo})` : ''} and cannot be deleted`, 409)
+    }
     await pdb.$transaction([
       pdb.finRFQBid.deleteMany({ where: { rfqId } }),
       pdb.finRFQLineItem.deleteMany({ where: { rfqId } }),
@@ -174,8 +198,6 @@ export async function DELETE(request: NextRequest, ctx: { params: Promise<{ id: 
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error('Error deleting RFQ:', error)
-    return NextResponse.json({ success: false, error: 'Failed to delete' }, { status: 500 })
+    return fail('Failed to delete', 500)
   }
 }
-
-function hash(s: string) { let h = 0; for (let i = 0; i < s.length; i++) { h = (h * 31 + s.charCodeAt(i)) | 0 } return h }

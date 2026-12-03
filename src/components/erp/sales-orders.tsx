@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { ShoppingCart, Plus, Pencil, Trash2, Loader2, X, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -141,6 +141,22 @@ export default function SalesOrders() {
   const draftCount = records.filter(r => r.status === 'draft').length;
   const submittedCount = records.filter(r => r.status === 'submitted' || r.status === 'confirmed').length;
 
+  // Tally-style day book: group the page's sales-order vouchers by SO date,
+  // each with a per-day Dr subtotal (party debited with the order value).
+  const soRegister = (() => {
+    const map = new Map<string, SO[]>();
+    for (const r of tc.pageItems) {
+      const d = r.soDate?.split('T')[0] || '—';
+      const arr = map.get(d) || [];
+      arr.push(r);
+      map.set(d, arr);
+    }
+    return [...map.entries()]
+      .map(([date, orders]) => ({ date, orders, amount: orders.reduce((s, r) => s + Number(r.totalAmount || 0), 0) }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  })();
+  const soRegisterTotal = soRegister.reduce((s, g) => s + g.amount, 0);
+
   return (
     <div className="space-y-4 p-6">
       <div className="grid grid-cols-4 gap-3">
@@ -151,7 +167,7 @@ export default function SalesOrders() {
       </div>
 
       <div className="vc-panel"><div className="vc-panel-header"><ShoppingCart size={15} className="text-[#f5a623]" /><span className="text-[12px] font-semibold text-[#e2e8f0]">Sales Orders</span><span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-auto">{records.length}</span><div className="ml-2"><SearchInput value={tc.search} onChange={tc.setSearch} placeholder="Search orders..." /></div><button onClick={() => setImportOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Upload size={13} /> Import</button><ExportButton records={records} columns={SO_COLUMNS} filename="sales-orders" /><button onClick={() => { setEditTarget(null); setForm({ ...EMPTY_FORM, soNo: generateSoNo() }); setLineItems([{ ...EMPTY_LINE }]); setFormOpen(true); }} className="vc-btn-primary flex items-center gap-1.5 ml-2"><Plus size={13} /> New Order</button></div>
-        <div className="overflow-x-auto"><div className="max-h-[520px] overflow-y-auto"><table className="w-full text-[11px]"><thead className="sticky top-0 z-10"><tr className="bg-[#0f1318]">{['SO No','Customer','Date','Items','Amount','Status',''].map(h=><th key={h} className="text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">{h}</th>)}</tr></thead><tbody className="divide-y divide-[#1a2028]">{tc.pageItems.map(r=><tr key={r.id} className="hover:bg-[#141920]"><td className="py-2.5 px-3 text-[#f5a623] font-mono">{r.soNo}</td><td className="py-2.5 px-3 text-[#e2e8f0]">{r.Customer?.name||'—'}</td><td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.soDate?.split('T')[0]}</td><td className="py-2.5 px-3 text-[#8899aa]">{r.SalesOrderItem?.length||0}</td><td className="py-2.5 px-3 text-[#e2e8f0] font-mono">₹{(Number(r.totalAmount) || 0).toLocaleString('en-IN')}</td><td className="py-2.5 px-3"><span className={`vc-badge ${r.status==='confirmed'?'bg-[#00e676]/15 text-[#00e676]':r.status==='draft'?'bg-[#5a6878]/15 text-[#5a6878]':r.status==='submitted'?'bg-[#00d4ff]/15 text-[#00d4ff]':'bg-[#ffab40]/15 text-[#ffab40]'}`}>{r.status}</span></td><td className="py-2.5 px-3"><div className="flex gap-1"><button onClick={()=>openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13}/></button><button onClick={()=>{setDeleteTarget(r);setDeleteOpen(true);}} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13}/></button></div></td></tr>)}{tc.pageItems.length===0&&<tr><td colSpan={7} className="py-8 text-center text-[#5a6878]">No matching sales orders</td></tr>}</tbody></table></div><PaginationBar page={tc.page} totalPages={tc.totalPages} pageSize={tc.pageSize} setPage={tc.setPage} setPageSize={tc.setPageSize} from={tc.from} to={tc.to} total={tc.total} /></div></div>
+        <div className="overflow-x-auto"><div className="max-h-[520px] overflow-y-auto"><table className="w-full text-[11px]"><thead className="sticky top-0 z-10"><tr className="bg-[#0f1318]">{['SO No','Customer','Date','Items','Amount','Status',''].map(h=><th key={h} className="text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">{h}</th>)}</tr></thead><tbody>{soRegister.map(g=>(<Fragment key={g.date}><tr className="bg-[#0a0d12] border-y border-[#252e3a]"><td className="py-1.5 px-3 font-mono font-semibold text-[#f5a623]" colSpan={2}>{g.date}</td><td className="py-1.5 px-3 text-[10px] text-[#5a6878]" colSpan={2}>{g.orders.length} order{g.orders.length!==1?'s':''}</td><td className="py-1.5 px-3 text-right font-mono text-[10px] text-[#8899aa]">Dr ₹{g.amount.toLocaleString('en-IN')}</td><td colSpan={2}/></tr>{g.orders.map(r=><tr key={r.id} className="hover:bg-[#141920] border-b border-[#1a2028]"><td className="py-2.5 px-3 text-[#f5a623] font-mono">{r.soNo}</td><td className="py-2.5 px-3 text-[#e2e8f0]">{r.Customer?.name||'—'}</td><td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.soDate?.split('T')[0]}</td><td className="py-2.5 px-3 text-[#8899aa]">{r.SalesOrderItem?.length||0}</td><td className="py-2.5 px-3 text-[#e2e8f0] font-mono text-right">₹{(Number(r.totalAmount) || 0).toLocaleString('en-IN')}</td><td className="py-2.5 px-3"><span className={`vc-badge ${r.status==='confirmed'?'bg-[#00e676]/15 text-[#00e676]':r.status==='draft'?'bg-[#5a6878]/15 text-[#5a6878]':r.status==='submitted'?'bg-[#00d4ff]/15 text-[#00d4ff]':'bg-[#ffab40]/15 text-[#ffab40]'}`}>{r.status}</span></td><td className="py-2.5 px-3"><div className="flex gap-1"><button onClick={()=>openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13}/></button><button onClick={()=>{setDeleteTarget(r);setDeleteOpen(true);}} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13}/></button></div></td></tr>)}</Fragment>))}{tc.pageItems.length===0&&<tr><td colSpan={7} className="py-8 text-center text-[#5a6878]">No matching sales orders</td></tr>}<tr className="bg-[#0f1318] border-t border-[#252e3a] font-semibold"><td colSpan={4} className="py-2 px-3 text-[10px] uppercase tracking-wider text-[#5a6878]">Register total · {tc.pageItems.length} order{tc.pageItems.length!==1?'s':''}</td><td className="py-2 px-3 text-right font-mono text-[#e2e8f0]">₹{soRegisterTotal.toLocaleString('en-IN')}</td><td colSpan={2}/></tr></tbody></table></div><PaginationBar page={tc.page} totalPages={tc.totalPages} pageSize={tc.pageSize} setPage={tc.setPage} setPageSize={tc.setPageSize} from={tc.from} to={tc.to} total={tc.total} /></div></div>
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent aria-describedby={undefined} className="bg-[#161c24] border-[#252e3a] text-[#e2e8f0] sm:max-w-2xl">

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { Fragment, useState, useEffect, useMemo } from 'react';
 import { CirclePercent, Plus, Trash2, RefreshCw, Send, Check } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTableControls, SearchInput, PaginationBar } from './_table-controls';
@@ -49,6 +49,21 @@ export default function RaWorkSlider() {
 
   const tc = useTableControls(rows, (r) => `${r.raNo} ${r.jobCode} ${r.poNo}`);
 
+  // Tally-style day book: group the page's RA bills by RA date.
+  const raRegister = (() => {
+    const map = new Map<string, RaBill[]>();
+    for (const r of tc.pageItems) {
+      const d = r.raDate?.split('T')[0] || '—';
+      const arr = map.get(d) || [];
+      arr.push(r);
+      map.set(d, arr);
+    }
+    return [...map.entries()]
+      .map(([date, bills]) => ({ date, bills, amount: bills.reduce((s, r) => s + Number(r.netRavFor || 0), 0) }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  })();
+  const raRegisterTotal = raRegister.reduce((s, g) => s + g.amount, 0);
+
   const del = async (id: number) => {
     if (!confirm('Delete this RA bill?')) return;
     try {
@@ -86,28 +101,38 @@ export default function RaWorkSlider() {
                 <th key={h} className="text-left px-3 py-3 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px]">{h}</th>
               ))}
             </tr></thead>
-            <tbody className="divide-y divide-[#1a2028]">
-              {tc.pageItems.map(r => (
-                <tr key={r.id} className="hover:bg-[#141920]">
-                  <td className="py-2.5 px-3 font-mono text-[#8899aa]">{r.raNo}</td>
-                  <td className="py-2.5 px-3 text-[#5a6878]">{r.raDate?.split('T')[0]}</td>
-                  <td className="py-2.5 px-3"><div className="font-semibold text-[#e2e8f0]">{r.jobCode}</div><div className="text-[9px] text-[#5a6878]">{r.jobName} · {r.poNo}</div></td>
-                  <td className="py-2.5 px-3">
-                    <div className="flex items-center gap-2">
-                      <div className="w-16 h-1.5 bg-[#252e3a] rounded-full"><div className="h-1.5 bg-[#f5a623] rounded-full" style={{ width: `${r.workPercent}%` }} /></div>
-                      <span className="font-mono font-bold text-[#f5a623]">{r.workPercent}%</span>
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-3 font-mono text-[#8899aa]">₹{(r.poTotal || 0).toLocaleString('en-IN')}</td>
-                  <td className="py-2.5 px-3 font-mono font-bold text-[#e2e8f0]">₹{(r.billAmount || 0).toLocaleString('en-IN')}</td>
-                  <td className="py-2.5 px-3 font-mono text-[#5a6878]">{r.withholding ? `${r.withholding}%` : '—'}</td>
-                  <td className="py-2.5 px-3 font-mono font-bold text-[#00e676]">₹{(r.netRavFor || 0).toLocaleString('en-IN')}</td>
-                  <td className="py-2.5 px-3"><span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${r.status === 'Approved' ? 'bg-[#00e676]/10 text-[#00e676]' : r.status === 'Invoiced' ? 'bg-[#00d4ff]/10 text-[#00d4ff]' : 'bg-[#f5a623]/10 text-[#f5a623]'}`}>{r.status}</span></td>
-                  <td className="py-2.5 px-3 text-[#8899aa]">{r.invoiceNo || '—'}</td>
-                  <td className="py-2.5 px-3"><button onClick={() => del(r.id)} className="text-[#5a6878] hover:text-[#ff3d3d]"><Trash2 size={12} /></button></td>
-                </tr>
+            <tbody>
+              {raRegister.map(g => (
+                <Fragment key={g.date}>
+                  <tr className="bg-[#0a0d12] border-y border-[#252e3a]">
+                    <td colSpan={5} className="py-1.5 px-3"><span className="font-mono font-semibold text-[#f5a623]">{g.date}</span><span className="ml-2 text-[10px] text-[#5a6878]">{g.bills.length} RA bill{g.bills.length !== 1 ? 's' : ''}</span></td>
+                    <td colSpan={5} className="py-1.5 px-3 text-right font-mono text-[10px] text-[#8899aa]">Dr ₹{g.amount.toLocaleString('en-IN')}</td>
+                    <td />
+                  </tr>
+                  {g.bills.map(r => (
+                    <tr key={r.id} className="hover:bg-[#141920] border-b border-[#1a2028]">
+                      <td className="py-2.5 px-3 font-mono text-[#8899aa]">{r.raNo}</td>
+                      <td className="py-2.5 px-3 text-[#5a6878]">{r.raDate?.split('T')[0]}</td>
+                      <td className="py-2.5 px-3"><div className="font-semibold text-[#e2e8f0]">{r.jobCode}</div><div className="text-[9px] text-[#5a6878]">{r.jobName} · {r.poNo}</div></td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex items-center gap-2">
+                          <div className="w-16 h-1.5 bg-[#252e3a] rounded-full"><div className="h-1.5 bg-[#f5a623] rounded-full" style={{ width: `${r.workPercent}%` }} /></div>
+                          <span className="font-mono font-bold text-[#f5a623]">{r.workPercent}%</span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[#8899aa]">₹{(r.poTotal || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 px-3 font-mono font-bold text-[#e2e8f0]">₹{(r.billAmount || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 px-3 font-mono text-[#5a6878]">{r.withholding ? `${r.withholding}%` : '—'}</td>
+                      <td className="py-2.5 px-3 font-mono font-bold text-[#00e676]">₹{(r.netRavFor || 0).toLocaleString('en-IN')}</td>
+                      <td className="py-2.5 px-3"><span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${r.status === 'Approved' ? 'bg-[#00e676]/10 text-[#00e676]' : r.status === 'Invoiced' ? 'bg-[#00d4ff]/10 text-[#00d4ff]' : 'bg-[#f5a623]/10 text-[#f5a623]'}`}>{r.status}</span></td>
+                      <td className="py-2.5 px-3 text-[#8899aa]">{r.invoiceNo || '—'}</td>
+                      <td className="py-2.5 px-3"><button onClick={() => del(r.id)} className="text-[#5a6878] hover:text-[#ff3d3d]"><Trash2 size={12} /></button></td>
+                    </tr>
+                  ))}
+                </Fragment>
               ))}
               {tc.pageItems.length === 0 && <tr><td colSpan={11} className="py-10 text-center text-[#5a6878]">No RA bills.</td></tr>}
+              <tr className="bg-[#0f1318] border-t border-[#252e3a] font-semibold"><td colSpan={7} className="py-2 px-3 text-[10px] uppercase tracking-wider text-[#5a6878]">Register total · {tc.pageItems.length} bill{tc.pageItems.length !== 1 ? 's' : ''}</td><td className="py-2 px-3 font-mono text-[#e2e8f0]">₹{raRegisterTotal.toLocaleString('en-IN')}</td><td colSpan={3} /></tr>
             </tbody>
           </table>
         </div>

@@ -20,7 +20,7 @@ export interface PostJournalLine {
 
 export interface PostJournalEntryOptions {
   prefix: string; // e.g. 'JE-AP', 'JE-AR', 'JE-PAY'
-  voucherType: 'Journal' | 'Payment' | 'Receipt' | 'Contra';
+  voucherType: 'Journal' | 'Payment' | 'Receipt' | 'Contra' | 'Sales';
   entryDate: Date;
   description: string;
   reference?: string | null;

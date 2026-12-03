@@ -1,5 +1,5 @@
 'use client';
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Fragment, useState, useEffect, useCallback, useRef } from 'react';
 import { FileText, Plus, Pencil, Trash2, Loader2, Search, ChevronDown, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -163,6 +163,21 @@ export default function SalesQuotations() {
   const draftCount = records.filter(r => r.status === 'draft').length;
   const submittedCount = records.filter(r => r.status === 'submitted' || r.status === 'accepted').length;
 
+  // Tally-style day book: group the page's quotation vouchers by date.
+  const quotationRegister = (() => {
+    const map = new Map<string, Quotation[]>();
+    for (const r of tc.pageItems) {
+      const d = r.quotationDate?.split('T')[0] || '—';
+      const arr = map.get(d) || [];
+      arr.push(r);
+      map.set(d, arr);
+    }
+    return [...map.entries()]
+      .map(([date, quotations]) => ({ date, quotations, amount: quotations.reduce((s, r) => s + Number(r.totalAmount || 0), 0) }))
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+  })();
+  const quotationRegisterTotal = quotationRegister.reduce((s, g) => s + g.amount, 0);
+
   return (
     <div className="space-y-4 p-6">
       {/* Stats */}
@@ -193,25 +208,34 @@ export default function SalesQuotations() {
               <th className="text-center py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">Status</th>
               <th className="w-[10%]"></th>
             </tr></thead>
-            <tbody className="divide-y divide-[#1a2028]">{tc.pageItems.map(r => (
-              <tr key={r.id} className="hover:bg-[#141920]">
-                <td className="py-2.5 px-3 text-[#f5a623] font-mono font-medium">{r.quotationNo}</td>
-                <td className="py-2.5 px-3 text-[#8899aa] font-mono whitespace-nowrap">{r.quotationDate?.split('T')[0]}</td>
-                <td className="py-2.5 px-3 text-[#e2e8f0] max-w-[200px] truncate">{r.Customer?.name || '—'}</td>
-                <td className="py-2.5 px-3 text-right text-[#00e676] font-mono font-medium">₹{(Number(r.totalAmount) || 0).toLocaleString('en-IN')}</td>
-                <td className="py-2.5 px-3 text-center"><span className={`vc-badge ${
-                  r.status === 'draft' ? 'bg-[#5a6878]/15 text-[#5a6878]' :
-                  r.status === 'submitted' ? 'bg-[#00d4ff]/15 text-[#00d4ff]' :
-                  r.status === 'accepted' ? 'bg-[#00e676]/15 text-[#00e676]' :
-                  r.status === 'rejected' ? 'bg-[#ff3d3d]/15 text-[#ff3d3d]' :
-                  'bg-[#a78bfa]/15 text-[#a78bfa]'
-                }`}>{r.status}</span></td>
-                <td className="py-2.5 px-3"><div className="flex gap-1 justify-end">
-                  <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13} /></button>
-                  <button onClick={() => { setDeleteTarget(r); setDeleteOpen(true); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13} /></button>
-                </div></td>
-              </tr>
-            ))}{tc.pageItems.length === 0 && <tr><td colSpan={6} className="py-8 text-center text-[#5a6878]">No quotations found</td></tr>}</tbody>
+            <tbody>{quotationRegister.map(g => (
+              <Fragment key={g.date}>
+                <tr className="bg-[#0a0d12] border-y border-[#252e3a]">
+                  <td colSpan={4} className="py-1.5 px-3"><span className="font-mono font-semibold text-[#f5a623]">{g.date}</span><span className="ml-2 text-[10px] text-[#5a6878]">{g.quotations.length} quotation{g.quotations.length !== 1 ? 's' : ''}</span></td>
+                  <td className="py-1.5 px-3 text-right font-mono text-[10px] text-[#8899aa]">Dr ₹{g.amount.toLocaleString('en-IN')}</td>
+                  <td />
+                </tr>
+                {g.quotations.map(r => (
+                  <tr key={r.id} className="hover:bg-[#141920] border-b border-[#1a2028]">
+                    <td className="py-2.5 px-3 text-[#f5a623] font-mono font-medium">{r.quotationNo}</td>
+                    <td className="py-2.5 px-3 text-[#8899aa] font-mono whitespace-nowrap">{r.quotationDate?.split('T')[0]}</td>
+                    <td className="py-2.5 px-3 text-[#e2e8f0] max-w-[200px] truncate">{r.Customer?.name || '—'}</td>
+                    <td className="py-2.5 px-3 text-right text-[#00e676] font-mono font-medium">₹{(Number(r.totalAmount) || 0).toLocaleString('en-IN')}</td>
+                    <td className="py-2.5 px-3 text-center"><span className={`vc-badge ${
+                      r.status === 'draft' ? 'bg-[#5a6878]/15 text-[#5a6878]' :
+                      r.status === 'submitted' ? 'bg-[#00d4ff]/15 text-[#00d4ff]' :
+                      r.status === 'accepted' ? 'bg-[#00e676]/15 text-[#00e676]' :
+                      r.status === 'rejected' ? 'bg-[#ff3d3d]/15 text-[#ff3d3d]' :
+                      'bg-[#a78bfa]/15 text-[#a78bfa]'
+                    }`}>{r.status}</span></td>
+                    <td className="py-2.5 px-3"><div className="flex gap-1 justify-end">
+                      <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13} /></button>
+                      <button onClick={() => { setDeleteTarget(r); setDeleteOpen(true); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13} /></button>
+                    </div></td>
+                  </tr>
+                ))}
+              </Fragment>
+            ))}{tc.pageItems.length === 0 && <tr><td colSpan={6} className="py-8 text-center text-[#5a6878]">No quotations found</td></tr>}<tr className="bg-[#0f1318] border-t border-[#252e3a] font-semibold"><td colSpan={3} className="py-2 px-3 text-[10px] uppercase tracking-wider text-[#5a6878]">Register total · {tc.pageItems.length} quotation{tc.pageItems.length !== 1 ? 's' : ''}</td><td className="py-2 px-3 text-right font-mono text-[#e2e8f0]">₹{quotationRegisterTotal.toLocaleString('en-IN')}</td><td colSpan={2} /></tr></tbody>
           </table>
         </div>
         <PaginationBar page={tc.page} totalPages={tc.totalPages} pageSize={tc.pageSize} setPage={tc.setPage} setPageSize={tc.setPageSize} from={tc.from} to={tc.to} total={tc.total} />

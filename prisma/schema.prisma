@@ -2347,10 +2347,13 @@ model FinPurchaseOrder {
   status                  String    @default("Draft")
   grnDate                 DateTime? @db.Date
   grnRef                  String?
+  rfqId                   Int? // set when the PO was raised by awarding an RFQ
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
   site             FinSite             @relation(fields: [siteId], references: [id])
+  rfq              FinRFQ?             @relation(fields: [rfqId], references: [id], onDelete: SetNull)
+  rfqAwardedLines  FinRFQLineItem[]
   originalPo       FinPurchaseOrder?   @relation("PORevision", fields: [originalPoId], references: [id])
   revisions        FinPurchaseOrder[]  @relation("PORevision")
   items            FinPOItem[]
@@ -2367,6 +2370,7 @@ model FinPurchaseOrder {
   @@index([poNo])
   @@index([siteId])
   @@index([status])
+  @@index([rfqId])
   @@map("FinPurchaseOrder")
 }
 
@@ -2844,6 +2848,8 @@ model SalesTaxInvoice {
   invoiceDate       DateTime
   dueDate           DateTime?
   customerId        Int
+  siteId            Int?
+  jobCode           String?
   customerName      String
   customerGstin     String?
   customerAddress   String?
@@ -3218,11 +3224,13 @@ model FinRFQ {
   notes            String?
   vendorIds        Int[]    @default([]) // contractors invited to quote
   status           String   @default("Draft") // Draft | Sent | Responses Received | Awarded | Cancelled
+  awardNote        String? // management's reason for the award decision
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
-  lineItems FinRFQLineItem[]
-  bids      FinRFQBid[]
+  lineItems      FinRFQLineItem[]
+  bids           FinRFQBid[]
+  purchaseOrders FinPurchaseOrder[]
 
   @@index([status])
   @@map("FinRFQ")
@@ -3234,10 +3242,16 @@ model FinRFQLineItem {
   description String
   qty         Float  @default(1)
   unit        String @default("Nos")
+  // Set when the RFQ is awarded: which vendor won this line and on which PO.
+  // Line-wise awards can give different lines to different vendors.
+  awardedVendorId Int?
+  awardedPoId     Int?
 
-  rfq FinRFQ @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  rfq       FinRFQ            @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  awardedPo FinPurchaseOrder? @relation(fields: [awardedPoId], references: [id], onDelete: SetNull)
 
   @@index([rfqId])
+  @@index([awardedPoId])
   @@map("FinRFQLineItem")
 }
 
@@ -3253,6 +3267,7 @@ model FinRFQBid {
 
   rfq FinRFQ @relation(fields: [rfqId], references: [id], onDelete: Cascade)
 
+  @@unique([rfqId, vendorId, lineItemId])
   @@index([rfqId])
   @@index([vendorId])
   @@map("FinRFQBid")

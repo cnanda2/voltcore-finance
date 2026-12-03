@@ -1,7 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { BookOpen, Plus, Pencil, Trash2, Loader2, Search, Filter, Wallet, TrendingUp, TrendingDown, Scale, Upload } from 'lucide-react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  BookOpen, Plus, Pencil, Trash2, Loader2, Search, Wallet, TrendingUp, TrendingDown,
+  Scale, ChevronRight, ChevronDown, FileText, Landmark, Calculator, Layers, RefreshCw, Check,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import {
@@ -9,359 +12,679 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogAction, AlertDialogCancel,
 } from '@/components/ui/alert-dialog';
 import { ExportButton, type ExportColumn } from './_import-export';
-import ImportWizard, { type ImportField } from './_import-wizard';
+import VoucherDialog from './_accounting-voucher';
+import { PRIMARY_GROUPS, TALLY_SUBGROUPS, primaryOf, isPrimary, tallyHeadOf, type PrimaryGroup } from '@/lib/tally-groups';
 
-interface LedgerAccount {
+/* ────────────────────────── Types ────────────────────────── */
+
+interface AccountRow {
   id: number;
-  source?: string;
+  source: string;
   accountCode: string;
   name: string;
   group: string | null;
   type: string | null;
   parentAccount: string | null;
-  balance: number;
   status: string;
+  opening: number;
+  debit: number;
+  credit: number;
+  closing: number;
+  balanceType: string;
 }
 
-interface FormData {
-  accountCode: string;
-  name: string;
+interface GroupRow {
   group: string;
-  type: string;
-  parentAccount: string;
-  balance: number;
-  status: string;
+  opening: number;
+  debit: number;
+  credit: number;
+  closing: number;
+  count: number;
 }
 
-const EMPTY_FORM: FormData = { accountCode: '', name: '', group: 'Assets', type: 'Debit', parentAccount: '', balance: 0, status: 'Active' };
-const GROUPS = ['Assets', 'Liabilities', 'Income', 'Expense'];
-const TYPES = ['Debit', 'Credit'];
-const STATUSES = ['Active', 'Inactive'];
+interface Summary {
+  assets: number;
+  liabilities: number;
+  capital: number;
+  income: number;
+  expenses: number;
+  netProfit: number;
+  totalDebit: number;
+  totalCredit: number;
+}
 
-const LEDGER_COLUMNS: ExportColumn<LedgerAccount>[] = [
-  { header: 'Account Code', accessor: 'accountCode' },
-  { header: 'Name', accessor: 'name' },
-  { header: 'Parent Account', accessor: 'parentAccount' },
-  { header: 'Group', accessor: 'group' },
-  { header: 'Type', accessor: 'type' },
-  { header: 'Balance', accessor: 'balance' },
-  { header: 'Status', accessor: 'status' },
-];
+interface ViewData {
+  from: string | null;
+  to: string | null;
+  accounts: AccountRow[];
+  groups: GroupRow[];
+  summary: Summary;
+}
 
-const LEDGER_IMPORT_FIELDS: ImportField[] = [
-  { key: 'accountCode', label: 'Account Code', required: true },
-  { key: 'name', label: 'Name', required: true },
-  { key: 'group', label: 'Group' },
-  { key: 'type', label: 'Type' },
-  { key: 'parentAccount', label: 'Parent Account' },
-  { key: 'balance', label: 'Balance', type: 'number' },
-  { key: 'status', label: 'Status' },
-];
-const LEDGER_SAMPLE_ROW = { accountCode: '4001', name: 'Project Revenue', group: 'Income', type: 'Income', parentAccount: '', balance: 5000000, status: 'Active' };
+interface VoucherRow {
+  entryId: number;
+  entryNo: string;
+  date: string;
+  voucherType: string | null;
+  status: string;
+  description: string | null;
+  reference: string | null;
+  debit: number;
+  credit: number;
+  balance: number;
+  balanceType: string;
+}
 
-const GROUP_META: Record<string, { color: string; icon: typeof Wallet }> = {
-  Assets: { color: '#00d4ff', icon: Wallet },
-  Liabilities: { color: '#ff3d3d', icon: Scale },
-  Income: { color: '#00e676', icon: TrendingUp },
-  Expense: { color: '#f5a623', icon: TrendingDown },
+interface DrillData {
+  account: { id: number; accountCode: string; name: string; group: string | null; type: string | null; parentAccount: string | null };
+  opening: number;
+  vouchers: VoucherRow[];
+  closing: number;
+  balanceType: string;
+  debitTotal: number;
+  creditTotal: number;
+}
+
+/* ────────────────────────── Constants ────────────────────────── */
+
+const TYPES = ['Asset', 'Liability', 'Equity', 'Income', 'Expense'];
+const TYPE_BY_PRIMARY: Record<PrimaryGroup, string> = { Assets: 'Asset', Liabilities: 'Liability', Capital: 'Equity', Income: 'Income', Expenses: 'Expense' };
+
+// Group accents are emitted as inline styles (icon colours, stat strips), so
+// they must be theme tokens rather than raw neon hex — an inline style bypasses
+// the light-mode override layer, leaving neon-on-light. The chart-* tokens
+// resolve to the vivid neon set in dark mode and the deeper professional set in
+// light mode, matching the rest of the app.
+const GROUP_META: Record<PrimaryGroup, { color: string; icon: typeof Wallet }> = {
+  Assets: { color: 'var(--chart-2)', icon: Wallet },
+  Liabilities: { color: 'var(--chart-5)', icon: Scale },
+  Capital: { color: 'var(--chart-4)', icon: Landmark },
+  Income: { color: 'var(--chart-3)', icon: TrendingUp },
+  Expenses: { color: 'var(--chart-1)', icon: TrendingDown },
 };
 
-function generateMockLedger(): LedgerAccount[] {
-  return [
-    { id: 1, accountCode: '1001', name: 'Cash in Hand', group: 'Assets', type: 'Debit', parentAccount: null, balance: 2500000, status: 'Active' },
-    { id: 2, accountCode: '1002', name: 'Bank Account — SBI', group: 'Assets', type: 'Debit', parentAccount: null, balance: 18500000, status: 'Active' },
-    { id: 3, accountCode: '2001', name: 'Accounts Payable', group: 'Liabilities', type: 'Credit', parentAccount: null, balance: 6844000, status: 'Active' },
-    { id: 4, accountCode: '2002', name: 'GST Payable', group: 'Liabilities', type: 'Credit', parentAccount: null, balance: 3200000, status: 'Active' },
-    { id: 5, accountCode: '3001', name: 'Revenue — NTPC', group: 'Income', type: 'Credit', parentAccount: null, balance: 12500000, status: 'Active' },
-    { id: 6, accountCode: '3002', name: 'Revenue — BALCO', group: 'Income', type: 'Credit', parentAccount: null, balance: 8200000, status: 'Active' },
-    { id: 7, accountCode: '4001', name: 'Material Expense', group: 'Expense', type: 'Debit', parentAccount: null, balance: 9100000, status: 'Active' },
-    { id: 8, accountCode: '4002', name: 'Salary Expense', group: 'Expense', type: 'Debit', parentAccount: null, balance: 7500000, status: 'Active' },
-  ];
+const VOUCHER_BADGE: Record<string, string> = {
+  Payment: 'bg-[#ff3d3d]/15 text-[#ff3d3d]',
+  Receipt: 'bg-[#00e676]/15 text-[#00e676]',
+  Journal: 'bg-[#00d4ff]/15 text-[#00d4ff]',
+  Contra: 'bg-[#a78bfa]/15 text-[#a78bfa]',
+  Sales: 'bg-[#00e676]/15 text-[#00e676]',
+  Purchase: 'bg-[#f5a623]/15 text-[#f5a623]',
+  'Credit Note': 'bg-[#f5a623]/15 text-[#f5a623]',
+  'Debit Note': 'bg-[#a78bfa]/15 text-[#a78bfa]',
+};
+
+const LEDGER_COLUMNS: ExportColumn<AccountRow>[] = [
+  { header: 'Code', accessor: 'accountCode' },
+  { header: 'Account Name', accessor: 'name' },
+  { header: 'Group', accessor: 'group' },
+  { header: 'Type', accessor: 'type' },
+  { header: 'Opening', accessor: 'opening' },
+  { header: 'Debit', accessor: 'debit' },
+  { header: 'Credit', accessor: 'credit' },
+  { header: 'Closing', accessor: 'closing' },
+  { header: 'Dr/Cr', accessor: 'balanceType' },
+];
+
+const inr = (n: number) => `₹${(n ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const inrL = (n: number) => `₹${(n / 100000).toFixed(2)} L`;
+
+function todayISO() {
+  return new Date().toISOString().slice(0, 10);
+}
+function fyStartISO() {
+  const now = new Date();
+  const y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+  return `${y}-04-01`;
 }
 
-const inr = (n: number) => `\u20B9${(n ?? 0).toLocaleString('en-IN')}`;
-const inrL = (n: number) => `\u20B9${(n / 100000).toFixed(2)} L`;
+/* ────────────────────────── Component ────────────────────────── */
 
 export default function Ledger() {
-  const [records, setRecords] = useState<LedgerAccount[]>([]);
+  const [view, setView] = useState<ViewData | null>(null);
   const [loading, setLoading] = useState(true);
-  const [formOpen, setFormOpen] = useState(false);
-  const [deleteOpen, setDeleteOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<LedgerAccount | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<LedgerAccount | null>(null);
-  const [form, setForm] = useState<FormData>(EMPTY_FORM);
-  const [submitting, setSubmitting] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
+  const [from, setFrom] = useState(fyStartISO());
+  const [to, setTo] = useState(todayISO());
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState('all');
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(PRIMARY_GROUPS.flatMap(p => TALLY_SUBGROUPS[p].map(s => `s:${p}:${s}`))));
 
-  const fetchData = useCallback(async () => {
+  const [drillOpen, setDrillOpen] = useState(false);
+  const [drillLoading, setDrillLoading] = useState(false);
+  const [drill, setDrill] = useState<DrillData | null>(null);
+
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [voucherOpen, setVoucherOpen] = useState(false);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<AccountRow | null>(null);
+  const [form, setForm] = useState({ name: '', group: 'Assets', type: 'Asset', parentId: '' as string, isActive: true });
+  const [submitting, setSubmitting] = useState(false);
+
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AccountRow | null>(null);
+
+  const accounts = view?.accounts ?? [];
+  const summary = view?.summary;
+
+  const fetchView = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch('/api/ledger');
+      const res = await fetch(`/api/ledger/view?from=${from}&to=${to}`, { cache: 'no-store' });
       const json = await res.json();
-      if (json.success && json.data?.length) { setRecords(json.data.map((r: any) => ({ ...r, group: r.group === 'Expenses' ? 'Expense' : r.group }))); }
-      else { setRecords(generateMockLedger()); toast.info('Sample data — no server records found'); }
-    } catch { setRecords(generateMockLedger()); toast.info('Sample data — API unavailable'); }
-    finally { setLoading(false); }
-  }, []);
+      if (json.success) setView(json.data);
+      else toast.error(json.error || 'Failed to load ledger');
+    } catch {
+      toast.error('Network error while loading ledger');
+    } finally {
+      setLoading(false);
+    }
+  }, [from, to]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { fetchView(); }, [fetchView]);
 
-  const openCreate = () => { setEditTarget(null); setForm(EMPTY_FORM); setFormOpen(true); };
-  const openEdit = (r: LedgerAccount) => {
-    setEditTarget(r);
-    setForm({ accountCode: r.accountCode, name: r.name, group: r.group || 'Assets', type: r.type || 'Debit', parentAccount: r.parentAccount || '', balance: r.balance, status: r.status });
-    setFormOpen(true);
-  };
-
-  const handleSubmit = async () => {
-    if ((editTarget && !form.accountCode.trim()) || !form.name.trim()) { toast.error('Account name is required'); return; }
-    // Guard against duplicate codes (client-side; API enforces uniqueness too)
-    const dup = form.accountCode.trim() ? records.find(r => r.source !== 'fin' && r.accountCode.toLowerCase() === form.accountCode.trim().toLowerCase() && r.id !== editTarget?.id) : null;
-    if (dup) { toast.error(`Account code "${form.accountCode}" already exists`); return; }
-    setSubmitting(true);
-    try {
-      const method = editTarget ? 'PUT' : 'POST';
-      const payload = { ...form, accountCode: form.accountCode.trim(), name: form.name.trim(), parentAccount: form.parentAccount.trim() || null };
-      const body = editTarget ? { id: editTarget.id, ...payload } : payload;
-      const res = await fetch('/api/ledger', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const json = await res.json();
-      if (json.success) {
-        toast.success(editTarget ? 'Account updated' : 'Account created');
-        setFormOpen(false);
-        await fetchData();
-      } else { toast.error(json.error || 'Operation failed'); }
-    } catch { toast.error('Network error'); }
-    finally { setSubmitting(false); }
-  };
-
-  const handleDelete = async () => {
-    if (!deleteTarget) return;
-    try {
-      const res = await fetch(`/api/ledger?id=${deleteTarget.id}&source=${deleteTarget.source || ''}`, { method: 'DELETE' });
-      const json = await res.json();
-      if (json.success) { toast.success('Account deleted'); setDeleteOpen(false); await fetchData(); }
-      else { toast.error(json.error || 'Delete failed'); }
-    } catch { toast.error('Network error'); }
-  };
-
-  const groupColor = (g: string | null) => GROUP_META[g || '']?.color || '#8899aa';
-
-  /* ── Derived data: totals per group + filtered list ── */
-  const totals = useMemo(() => {
-    const acc: Record<string, number> = { Assets: 0, Liabilities: 0, Income: 0, Expense: 0 };
-    records.forEach(r => { if (r.group && acc[r.group] !== undefined) acc[r.group] += r.balance || 0; });
-    return acc;
-  }, [records]);
-
-  // Existing account codes/names available as parent options (exclude self when editing)
-  const parentOptions = useMemo(
-    () => {
-      const seen = new Set<string>();
-      return records
-        .filter(r => r.id !== editTarget?.id)
-        .filter(r => (seen.has(r.accountCode) ? false : (seen.add(r.accountCode), true)))
-        .map(r => ({ code: r.accountCode, name: r.name }));
-    },
-    [records, editTarget],
-  );
+  /* ── Derived: Tally group tree (primary → sub-groups → ledgers) ── */
+  const tree = useMemo(() => {
+    const agg = (list: AccountRow[]) => list.reduce(
+      (s, a) => ({ opening: s.opening + a.opening, debit: s.debit + a.debit, credit: s.credit + a.credit, closing: s.closing + a.closing }),
+      { opening: 0, debit: 0, credit: 0, closing: 0 },
+    );
+    return PRIMARY_GROUPS.map(primary => {
+      const inPrimary = accounts.filter(a => primaryOf(a.group, a.type) === primary);
+      const subs = TALLY_SUBGROUPS[primary].map(name => {
+        const ledgers = inPrimary.filter(a => tallyHeadOf(a.group, a.name, primary) === name);
+        return { name, ledgers, totals: agg(ledgers) };
+      });
+      const direct = inPrimary.filter(a => tallyHeadOf(a.group, a.name, primary) === null);
+      return { primary, count: inPrimary.length, total: agg(inPrimary).closing, direct, subs, totals: agg(inPrimary) };
+    });
+  }, [accounts]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return records.filter(r => {
-      const matchSearch = q === '' ||
-        r.accountCode.toLowerCase().includes(q) ||
-        r.name.toLowerCase().includes(q) ||
-        (r.parentAccount || '').toLowerCase().includes(q);
-      const matchGroup = groupFilter === 'all' || r.group === groupFilter;
+    return accounts.filter(a => {
+      const matchSearch = q === '' || a.accountCode.toLowerCase().includes(q) || a.name.toLowerCase().includes(q) || (a.parentAccount || '').toLowerCase().includes(q);
+      let matchGroup = true;
+      if (groupFilter !== 'all') {
+        const primary = primaryOf(a.group, a.type);
+        matchGroup = isPrimary(groupFilter)
+          ? primary === groupFilter
+          : tallyHeadOf(a.group, a.name, primary) === groupFilter || a.group === groupFilter;
+      }
       return matchSearch && matchGroup;
     });
-  }, [records, search, groupFilter]);
+  }, [accounts, search, groupFilter]);
 
-  const filteredTotal = filtered.reduce((s, r) => s + (r.balance || 0), 0);
-  const netPosition = (totals.Assets + totals.Income) - (totals.Liabilities + totals.Expense);
+  const totals = useMemo(() => filtered.reduce((s, r) => ({ debit: s.debit + r.debit, credit: s.credit + r.credit, closing: s.closing + r.closing }), { debit: 0, credit: 0, closing: 0 }), [filtered]);
 
-  if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#f5a623]" size={24} /></div>;
+  const parentOptions = useMemo(() => accounts.filter(a => a.id !== editTarget?.id).map(a => ({ id: a.id, code: a.accountCode, name: a.name })), [accounts, editTarget]);
 
-  if (importOpen) {
-    return (
-      <ImportWizard
-        title="Ledger Accounts"
-        fields={LEDGER_IMPORT_FIELDS}
-        keyField="accountCode"
-        existingKeys={new Set(records.filter(r => r.source !== 'fin').map(r => r.accountCode))}
-        commitEndpoint="/api/ledger/import"
-        sampleRow={LEDGER_SAMPLE_ROW}
-        onClose={() => setImportOpen(false)}
-        onImported={fetchData}
-      />
-    );
+  const toggleGroup = (g: string) => {
+    setCollapsed(prev => {
+      const next = new Set(prev);
+      if (next.has(g)) next.delete(g); else next.add(g);
+      return next;
+    });
+  };
+
+  /* ── Account CRUD (FinAccount via /api/coa) ── */
+  const openCreate = () => {
+    setEditTarget(null);
+    const g = groupFilter === 'all' ? 'Assets' : groupFilter;
+    setForm({ name: '', group: g, type: TYPE_BY_PRIMARY[primaryOf(g)], parentId: '', isActive: true });
+    setFormOpen(true);
+  };
+  const openEdit = (r: AccountRow) => {
+    setEditTarget(r);
+    setForm({ name: r.name, group: r.group || 'Assets', type: r.type || 'Asset', parentId: '', isActive: r.status === 'Active' });
+    setFormOpen(true);
+  };
+  const saveAccount = async () => {
+    if (!form.name.trim()) { toast.error('Account name is required'); return; }
+    setSubmitting(true);
+    try {
+      const res = await fetch('/api/coa', {
+        method: editTarget ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editTarget
+          ? { id: editTarget.id, name: form.name.trim(), group: form.group, type: form.type, isActive: form.isActive }
+          : { name: form.name.trim(), group: form.group, type: form.type, parentId: form.parentId ? Number(form.parentId) : null }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        toast.success(editTarget ? 'Ledger updated' : 'Ledger created');
+        setFormOpen(false);
+        await fetchView();
+      } else toast.error(json.error || 'Save failed');
+    } catch { toast.error('Network error'); }
+    finally { setSubmitting(false); }
+  };
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      const res = await fetch(`/api/coa?id=${deleteTarget.id}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (json.success) { toast.success('Ledger deleted'); setDeleteOpen(false); await fetchView(); }
+      else toast.error(json.error || 'Delete failed (may have children or postings)');
+    } catch { toast.error('Network error'); }
+  };
+
+  /* ── Drill ── */
+  const openDrill = async (acc: AccountRow) => {
+    setDrillOpen(true);
+    setDrillLoading(true);
+    setDrill(null);
+    try {
+      const res = await fetch(`/api/ledger/vouchers?code=${encodeURIComponent(acc.accountCode)}&from=${from}&to=${to}`, { cache: 'no-store' });
+      const json = await res.json();
+      if (json.success) setDrill(json.data);
+      else toast.error(json.error || 'Failed to load vouchers');
+    } catch { toast.error('Network error'); }
+    finally { setDrillLoading(false); }
+  };
+
+  if (loading && !view) {
+    return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#f5a623]" size={24} /></div>;
   }
 
+  const s = summary;
+  const netProfit = s?.netProfit ?? 0;
+
   return (
-    <div className="space-y-4 p-6">
-      {/* KPI Cards — balance by accounting group */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {GROUPS.map(g => {
-          const meta = GROUP_META[g];
-          const Icon = meta.icon;
-          const count = records.filter(r => r.group === g).length;
+    <div className="space-y-3 p-4">
+      {/* ═══ Command bar ═══ */}
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 mr-2">
+          <BookOpen size={16} className="text-[#f5a623]" />
+          <span className="text-[14px] font-semibold text-[#e2e8f0]">Ledger</span>
+          <span className="vc-badge bg-[#252e3a] text-[#8899aa]">{accounts.length} ledgers</span>
+        </div>
+
+        <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg bg-[#0a0d12] border border-[#252e3a]">
+          <span className="text-[9px] uppercase tracking-wider text-[#5a6878] font-semibold">From</span>
+          <input type="date" value={from} onChange={e => setFrom(e.target.value)} className="bg-transparent text-[11px] text-[#e2e8f0] focus:outline-none" />
+          <span className="text-[9px] uppercase tracking-wider text-[#5a6878] font-semibold ml-1">To</span>
+          <input type="date" value={to} onChange={e => setTo(e.target.value)} className="bg-transparent text-[11px] text-[#e2e8f0] focus:outline-none" />
+        </div>
+
+        <button onClick={() => setSummaryOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Calculator size={13} /> Group Summary</button>
+        <button onClick={() => setVoucherOpen(true)} className="vc-btn-primary flex items-center gap-1.5 text-[11px]"><Plus size={13} /> New Voucher</button>
+        <button onClick={openCreate} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Layers size={13} /> New Ledger</button>
+        <div className="ml-auto flex items-center gap-2">
+          <button onClick={fetchView} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><RefreshCw size={13} /> Refresh</button>
+          <ExportButton records={filtered} columns={LEDGER_COLUMNS} filename="ledger" />
+        </div>
+      </div>
+
+      {/* ═══ KPI strip ═══ */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2">
+        {[
+          { label: 'Assets', value: s?.assets ?? 0, color: 'var(--chart-2)', icon: Wallet },
+          { label: 'Liabilities', value: s?.liabilities ?? 0, color: 'var(--chart-5)', icon: Scale },
+          { label: 'Income', value: s?.income ?? 0, color: 'var(--chart-3)', icon: TrendingUp },
+          { label: 'Expenses', value: s?.expenses ?? 0, color: 'var(--chart-1)', icon: TrendingDown },
+          { label: 'Net Profit', value: netProfit, color: netProfit >= 0 ? 'var(--chart-3)' : 'var(--chart-5)', icon: Calculator },
+        ].map(k => {
+          const Icon = k.icon;
           return (
-            <div key={g} className="vc-stat-card relative overflow-hidden">
-              <div className="absolute top-0 left-0 right-0 h-[3px]" style={{ background: meta.color }} />
+            <div key={k.label} className="vc-stat-card relative overflow-hidden">
+              <div className="absolute top-0 left-0 right-0 h-[3px]" style={{ background: k.color }} />
               <div className="flex items-center gap-2 mb-1">
-                <Icon size={13} style={{ color: meta.color }} />
-                <span className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold">{g}</span>
-                <span className="ml-auto text-[9px] text-[#5a6878] font-mono">{count} a/c</span>
+                <Icon size={12} style={{ color: k.color }} />
+                <span className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold">{k.label}</span>
               </div>
-              <div className="text-[18px] font-bold" style={{ fontFamily: "'Barlow Condensed', sans-serif", color: meta.color }}>{inrL(totals[g])}</div>
+              <div className="text-[16px] font-bold" style={{ fontFamily: "'Barlow Condensed', sans-serif", color: k.color }}>{inrL(k.value)}</div>
             </div>
           );
         })}
       </div>
 
-      <div className="vc-panel">
-        <div className="vc-panel-header">
-          <BookOpen size={15} className="text-[#f5a623]" />
-          <span className="text-[12px] font-semibold text-[#e2e8f0]">Chart of Accounts</span>
-          <span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-2">{records.length} Accounts</span>
-          <div className="ml-auto flex items-center gap-2">
-            <button onClick={() => setImportOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Upload size={13} /> Import</button><ExportButton records={records} columns={LEDGER_COLUMNS} filename="ledger" />
-            <button onClick={openCreate} className="vc-btn-primary flex items-center gap-1.5">
-              <Plus size={13} /> New Account
+      {/* ═══ Two-pane: group tree + ledger table ═══ */}
+      <div className="grid grid-cols-1 xl:grid-cols-[240px_1fr] gap-3">
+        {/* Group tree */}
+        <div className="vc-panel p-0 overflow-hidden">
+          <div className="vc-panel-header">
+            <Layers size={14} className="text-[#f5a623]" />
+            <span className="text-[11px] font-semibold text-[#e2e8f0]">Groups</span>
+          </div>
+          <div className="max-h-[560px] overflow-y-auto py-1">
+            <button onClick={() => setGroupFilter('all')}
+              className={`w-full flex items-center gap-2 px-3 py-1.5 text-[11px] text-left ${groupFilter === 'all' ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:bg-[#141920]'}`}>
+              <BookOpen size={12} /> All Ledgers
+              <span className="ml-auto font-mono text-[10px]">{accounts.length}</span>
             </button>
+            {tree.map(node => {
+              const meta = GROUP_META[node.primary];
+              const Icon = meta.icon;
+              const pKey = `p:${node.primary}`;
+              const pCollapsed = collapsed.has(pKey);
+              const pActive = groupFilter === node.primary;
+              return (
+                <div key={node.primary}>
+                  <div className={`flex items-center gap-1 px-2 py-1.5 cursor-pointer ${pActive ? 'bg-[#f5a623]/10' : 'hover:bg-[#141920]'}`}
+                    onClick={() => setGroupFilter(node.primary)}>
+                    <button onClick={e => { e.stopPropagation(); toggleGroup(pKey); }} className="text-[#5a6878] hover:text-[#e2e8f0]">
+                      {pCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                    </button>
+                    <Icon size={12} style={{ color: meta.color }} />
+                    <span className="text-[11px] font-semibold" style={{ color: pActive ? meta.color : 'var(--vc-text)' }}>{node.primary}</span>
+                    <span className="ml-auto font-mono text-[10px] text-[#5a6878]">{node.count}</span>
+                  </div>
+                  {!pCollapsed && (
+                    <>
+                      {node.direct.map(a => (
+                        <button key={`d-${a.id}`} onClick={() => openDrill(a)} className="w-full flex items-center gap-2 pl-6 pr-3 py-1 text-[11px] text-left text-[#8899aa] hover:bg-[#141920] hover:text-[#e2e8f0]">
+                          <span className="font-mono text-[10px] text-[#f5a623]">{a.accountCode}</span>
+                          <span className="truncate">{a.name}</span>
+                          <span className="ml-auto font-mono text-[10px] text-[#5a6878]">{a.balanceType}</span>
+                        </button>
+                      ))}
+                      {node.subs.map(sub => {
+                        const sKey = `s:${node.primary}:${sub.name}`;
+                        const sCollapsed = collapsed.has(sKey);
+                        const sActive = groupFilter === sub.name;
+                        return (
+                          <div key={sKey}>
+                            <div className={`flex items-center gap-1 pl-4 pr-2 py-1 cursor-pointer ${sActive ? 'bg-[#f5a623]/10' : 'hover:bg-[#141920]'}`}
+                              onClick={() => setGroupFilter(sub.name)}>
+                              <button onClick={e => { e.stopPropagation(); toggleGroup(sKey); }} className={`text-[#5a6878] ${sub.ledgers.length ? '' : 'opacity-40'}`}>
+                                {sCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                              </button>
+                              <span className={`text-[10.5px] ${sActive ? 'text-[#f5a623]' : sub.ledgers.length ? 'text-[#8899aa]' : 'text-[#5a6878]'}`}>{sub.name}</span>
+                              <span className="ml-auto font-mono text-[9.5px] text-[#5a6878]">{sub.ledgers.length}</span>
+                            </div>
+                            {!sCollapsed && sub.ledgers.map(a => (
+                              <button key={`s-${a.id}`} onClick={() => openDrill(a)} className="w-full flex items-center gap-2 pl-9 pr-3 py-1 text-[10.5px] text-left text-[#8899aa] hover:bg-[#141920] hover:text-[#e2e8f0]">
+                                <span className="font-mono text-[9.5px] text-[#f5a623]">{a.accountCode}</span>
+                                <span className="truncate">{a.name}</span>
+                                <span className="ml-auto font-mono text-[9.5px] text-[#5a6878]">{a.balanceType}</span>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        {/* Search + group filter */}
-        <div className="px-4 py-3 border-b border-[#252e3a] flex items-center gap-3 flex-wrap">
-          <div className="relative w-1/2 min-w-[110px]">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[#5a6878]" />
-            <input value={search} onChange={e => setSearch(e.target.value)}
-              placeholder="Search code, account name, parent..."
-              className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg pl-9 pr-3 py-2 text-[12px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
+        {/* Ledger table */}
+        <div className="vc-panel p-0 overflow-hidden">
+          <div className="px-3 py-2 border-b border-[#252e3a] flex items-center gap-3 flex-wrap">
+            <div className="relative w-64">
+              <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5a6878]" />
+              <input value={search} onChange={e => setSearch(e.target.value)}
+                placeholder="Search code or account name..."
+                className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg pl-8 pr-3 py-1.5 text-[11px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
+            </div>
+            <span className="text-[10px] text-[#5a6878]">
+              Showing <span className="text-[#e2e8f0] font-medium">{filtered.length}</span> of {accounts.length}
+            </span>
+            {(search || groupFilter !== 'all') && (
+              <button onClick={() => { setSearch(''); setGroupFilter('all'); }} className="text-[10px] text-[#f5a623] hover:underline">Clear</button>
+            )}
+            <div className="ml-auto flex items-center gap-4 text-[10px] font-mono">
+              <span className="text-[#5a6878]">Dr <span className="text-[#00e676]">{inr(totals.debit)}</span></span>
+              <span className="text-[#5a6878]">Cr <span className="text-[#ff3d3d]">{inr(totals.credit)}</span></span>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <Filter size={13} className="text-[#5a6878]" />
-            {['all', ...GROUPS].map(f => (
-              <button key={f} onClick={() => setGroupFilter(f)}
-                className={`px-2.5 py-1.5 rounded text-[10px] font-semibold transition-all ${groupFilter === f ? 'bg-[#f5a623]/20 text-[#f5a623] border border-[#f5a623]/30' : 'text-[#5a6878] hover:text-[#e2e8f0] border border-transparent'}`}>
-                {f === 'all' ? 'All' : f}
-              </button>
-            ))}
-          </div>
-          {(search || groupFilter !== 'all') && <button onClick={() => { setSearch(''); setGroupFilter('all'); }} className="text-[11px] text-[#f5a623] hover:underline">Clear</button>}
-        </div>
 
-        <div className="overflow-x-auto">
-          <div className="max-h-[520px] overflow-y-auto">
-            <table className="w-full text-[11px]">
-              <thead className="sticky top-0 z-10">
-                <tr className="bg-[#0f1318]">
-                  {['Code', 'Account Name', 'Parent', 'Group', 'Type', 'Balance', 'Status', 'Actions'].map(h => (
-                    <th key={h} className={`py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap ${h === 'Balance' ? 'text-right' : 'text-left'}`}>{h}</th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1a2028]">
-                {filtered.map(r => (
-                  <tr key={`${r.source ?? 'ledger'}-${r.id}`} className="hover:bg-[#141920] transition-colors">
-                    <td className="py-2.5 px-3 text-[#f5a623] font-mono font-medium whitespace-nowrap">{r.accountCode}</td>
-                    <td className="py-2.5 px-3 text-[#e2e8f0] font-medium">{r.name}</td>
-                    <td className="py-2.5 px-3 text-[#5a6878] font-mono whitespace-nowrap">{r.parentAccount || '—'}</td>
-                    <td className="py-2.5 px-3 font-medium" style={{ color: groupColor(r.group) }}>{r.group || '—'}</td>
-                    <td className="py-2.5 px-3 text-[#8899aa]">{r.type || '—'}</td>
-                    <td className="py-2.5 px-3 text-[#e2e8f0] font-mono text-right whitespace-nowrap">{inr(r.balance)}</td>
-                    <td className="py-2.5 px-3">
-                      <span className={`vc-badge ${r.status === 'Active' ? 'bg-[#00e676]/15 text-[#00e676]' : 'bg-[#5a6878]/15 text-[#5a6878]'}`}>{r.status}</span>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex items-center gap-1">
-                        {r.source === 'fin' ? (
-                          <span className="text-[9px] text-[#5a6878]" title="Read-only — synced from Chart of Accounts">RO</span>
-                        ) : (
-                          <>
-                            <button onClick={() => openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13} /></button>
-                            <button onClick={() => { setDeleteTarget(r); setDeleteOpen(true); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13} /></button>
-                          </>
-                        )}
-                      </div>
-                    </td>
+          <div className="overflow-x-auto">
+            <div className="max-h-[520px] overflow-y-auto">
+              <table className="w-full text-[11px]">
+                <thead className="sticky top-0 z-10">
+                  <tr className="bg-[#0f1318]">
+                    {['Code', 'Account Name', 'Group', 'Opening', 'Debit', 'Credit', 'Closing', 'Dr/Cr', ''].map((h, i) => (
+                      <th key={h + i} className={`py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap ${i >= 3 && i <= 6 ? 'text-right' : 'text-left'}`}>{h}</th>
+                    ))}
                   </tr>
-                ))}
-                {filtered.length === 0 && (
-                  <tr><td colSpan={8} className="py-10 text-center text-[#5a6878]">{search || groupFilter !== 'all' ? 'No accounts match your filters.' : 'No ledger accounts yet.'}</td></tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-[#1a2028]">
+                  {filtered.map(r => (
+                    <tr key={r.id} className="hover:bg-[#141920] transition-colors cursor-pointer" onClick={() => openDrill(r)}>
+                      <td className="py-2 px-3 text-[#f5a623] font-mono font-medium whitespace-nowrap">{r.accountCode}</td>
+                      <td className="py-2 px-3 text-[#e2e8f0] font-medium">{r.name}</td>
+                      <td className="py-2 px-3 font-medium whitespace-nowrap" style={{ color: GROUP_META[primaryOf(r.group, r.type)].color }}>{tallyHeadOf(r.group, r.name, primaryOf(r.group, r.type)) || primaryOf(r.group, r.type)}</td>
+                      <td className="py-2 px-3 text-right font-mono text-[#8899aa] whitespace-nowrap">{inr(r.opening)}</td>
+                      <td className="py-2 px-3 text-right font-mono text-[#00e676] whitespace-nowrap">{r.debit ? inr(r.debit) : '—'}</td>
+                      <td className="py-2 px-3 text-right font-mono text-[#ff3d3d] whitespace-nowrap">{r.credit ? inr(r.credit) : '—'}</td>
+                      <td className="py-2 px-3 text-right font-mono text-[#e2e8f0] font-semibold whitespace-nowrap">{inr(r.closing)}</td>
+                      <td className="py-2 px-3 whitespace-nowrap">
+                        <span className={`vc-badge ${r.balanceType === 'Dr' ? 'bg-[#00d4ff]/15 text-[#00d4ff]' : 'bg-[#a78bfa]/15 text-[#a78bfa]'}`}>{r.balanceType}</span>
+                      </td>
+                      <td className="py-2 px-2">
+                        <div className="flex items-center gap-1">
+                          <button onClick={e => { e.stopPropagation(); openEdit(r); }} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={12} /></button>
+                          <button onClick={e => { e.stopPropagation(); setDeleteTarget(r); setDeleteOpen(true); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={12} /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                  {filtered.length === 0 && (
+                    <tr><td colSpan={9} className="py-10 text-center text-[#5a6878]">{search || groupFilter !== 'all' ? 'No ledgers match your filters.' : 'No ledger accounts yet.'}</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
-
-        {/* Footer totals bar */}
-        <div className="px-4 py-3 border-t border-[#252e3a] flex items-center justify-between bg-[#0a0d12] flex-wrap gap-3">
-          <span className="text-[11px] text-[#5a6878]">
-            Showing <span className="text-[#e2e8f0] font-medium">{filtered.length}</span> of {records.length} accounts
-          </span>
-          <div className="flex items-center gap-6 text-[12px] font-mono">
-            <span className="text-[#5a6878]">Filtered total: <span className="text-[#e2e8f0] font-semibold">{inr(filteredTotal)}</span></span>
-            <span className="text-[#5a6878]">Net position: <span className={`font-semibold ${netPosition >= 0 ? 'text-[#00e676]' : 'text-[#ff3d3d]'}`}>{inr(netPosition)}</span></span>
+          <div className="px-3 py-2 border-t border-[#252e3a] bg-[#0a0d12] flex items-center justify-between text-[10px] text-[#5a6878]">
+            <span>Click a row to view its vouchers</span>
+            <span className="font-mono">Net movement <span className="text-[#e2e8f0]">{inr(totals.closing)}</span></span>
           </div>
         </div>
       </div>
 
-      {/* Form Dialog */}
+      {/* ═══ Drill dialog ═══ */}
+      <Dialog open={drillOpen} onOpenChange={setDrillOpen}>
+        <DialogContent aria-describedby={undefined} className="bg-[#161c24] border-[#252e3a] text-[#e2e8f0] sm:max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="text-[#f5a623] flex items-center gap-2">
+              <FileText size={15} />
+              {drill ? `${drill.account.accountCode} — ${drill.account.name}` : 'Ledger Vouchers'}
+            </DialogTitle>
+          </DialogHeader>
+          {drillLoading ? (
+            <div className="flex items-center justify-center h-40"><Loader2 className="animate-spin text-[#f5a623]" size={22} /></div>
+          ) : drill ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-3 gap-2 text-[11px]">
+                <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2">
+                  <div className="text-[9px] uppercase tracking-wider text-[#5a6878]">Opening</div>
+                  <div className="font-mono text-[#e2e8f0]">{inr(drill.opening)}</div>
+                </div>
+                <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2">
+                  <div className="text-[9px] uppercase tracking-wider text-[#5a6878]">Period Dr / Cr</div>
+                  <div className="font-mono"><span className="text-[#00e676]">{inr(drill.debitTotal)}</span> / <span className="text-[#ff3d3d]">{inr(drill.creditTotal)}</span></div>
+                </div>
+                <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2">
+                  <div className="text-[9px] uppercase tracking-wider text-[#5a6878]">Closing</div>
+                  <div className="font-mono text-[#e2e8f0]">{inr(drill.closing)} <span className="text-[10px] text-[#a78bfa]">{drill.balanceType}</span></div>
+                </div>
+              </div>
+              <div className="overflow-auto max-h-[360px] rounded-lg border border-[#252e3a]">
+                <table className="w-full text-[10px]">
+                  <thead className="sticky top-0 bg-[#0f1318]">
+                    <tr>
+                      {['Date', 'Voucher', 'Type', 'Narration', 'Debit', 'Credit', 'Balance'].map((h, i) => (
+                        <th key={h} className={`py-2 px-2 text-[#5a6878] font-semibold uppercase tracking-wider text-[8px] whitespace-nowrap ${i >= 4 ? 'text-right' : 'text-left'}`}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1a2028]">
+                    {drill.vouchers.map((v, i) => (
+                      <tr key={`${v.entryId}-${i}`} className="hover:bg-[#141920]">
+                        <td className="py-1.5 px-2 font-mono text-[#8899aa] whitespace-nowrap">{v.date}</td>
+                        <td className="py-1.5 px-2 font-mono text-[#f5a623] whitespace-nowrap">{v.entryNo}</td>
+                        <td className="py-1.5 px-2"><span className={`vc-badge text-[8px] ${VOUCHER_BADGE[v.voucherType || ''] || 'bg-[#5a6878]/15 text-[#5a6878]'}`}>{v.voucherType || '—'}</span></td>
+                        <td className="py-1.5 px-2 text-[#8899aa] max-w-[220px] truncate" title={v.description || ''}>{v.description || '—'}</td>
+                        <td className="py-1.5 px-2 text-right font-mono text-[#00e676] whitespace-nowrap">{v.debit ? inr(v.debit) : '—'}</td>
+                        <td className="py-1.5 px-2 text-right font-mono text-[#ff3d3d] whitespace-nowrap">{v.credit ? inr(v.credit) : '—'}</td>
+                        <td className="py-1.5 px-2 text-right font-mono text-[#e2e8f0] whitespace-nowrap">{inr(v.balance)} <span className="text-[8px] text-[#a78bfa]">{v.balanceType}</span></td>
+                      </tr>
+                    ))}
+                    {drill.vouchers.length === 0 && (
+                      <tr><td colSpan={7} className="py-8 text-center text-[#5a6878]">No posted vouchers in this period.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <div className="py-8 text-center text-[#5a6878] text-[12px]">No data.</div>
+          )}
+          <DialogFooter>
+            <button onClick={() => setDrillOpen(false)} className="vc-btn-ghost">Close</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ═══ Group Summary dialog ═══ */}
+      <Dialog open={summaryOpen} onOpenChange={setSummaryOpen}>
+        <DialogContent aria-describedby={undefined} className="bg-[#161c24] border-[#252e3a] text-[#e2e8f0] sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-[#f5a623] flex items-center gap-2"><Calculator size={15} /> Group Summary</DialogTitle>
+          </DialogHeader>
+          <div className="overflow-auto max-h-[420px] rounded-lg border border-[#252e3a]">
+            <table className="w-full text-[11px]">
+              <thead className="sticky top-0 bg-[#0f1318]">
+                <tr>
+                  {['Group', 'Ledgers', 'Opening', 'Debit', 'Credit', 'Closing'].map((h, i) => (
+                    <th key={h} className={`py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap ${i >= 2 ? 'text-right' : 'text-left'}`}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1a2028]">
+                {tree.map(node => {
+                  const directTotals = node.direct.reduce(
+                    (s, a) => ({ opening: s.opening + a.opening, debit: s.debit + a.debit, credit: s.credit + a.credit, closing: s.closing + a.closing }),
+                    { opening: 0, debit: 0, credit: 0, closing: 0 },
+                  );
+                  return (
+                    <Fragment key={node.primary}>
+                      <tr className="bg-[var(--vc-bg2)]">
+                        <td className="py-2 px-3 font-semibold" style={{ color: GROUP_META[node.primary].color }}>{node.primary}</td>
+                        <td className="py-2 px-3 font-mono text-[#8899aa]">{node.count}</td>
+                        <td className="py-2 px-3 text-right font-mono text-[#8899aa]">{inr(node.totals.opening)}</td>
+                        <td className="py-2 px-3 text-right font-mono text-[#00e676]">{inr(node.totals.debit)}</td>
+                        <td className="py-2 px-3 text-right font-mono text-[#ff3d3d]">{inr(node.totals.credit)}</td>
+                        <td className="py-2 px-3 text-right font-mono text-[#e2e8f0] font-semibold">{inr(node.totals.closing)}</td>
+                      </tr>
+                      {node.subs.filter(s => s.ledgers.length > 0).map(sub => (
+                        <tr key={`${node.primary}-${sub.name}`} className="hover:bg-[#141920]">
+                          <td className="py-1.5 px-3 pl-7 text-[10.5px] text-[#8899aa]">{sub.name}</td>
+                          <td className="py-1.5 px-3 font-mono text-[#5a6878]">{sub.ledgers.length}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#5a6878]">{inr(sub.totals.opening)}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#00e676]">{inr(sub.totals.debit)}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#ff3d3d]">{inr(sub.totals.credit)}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#e2e8f0]">{inr(sub.totals.closing)}</td>
+                        </tr>
+                      ))}
+                      {node.direct.length > 0 && (
+                        <tr className="hover:bg-[#141920]">
+                          <td className="py-1.5 px-3 pl-7 text-[10.5px] italic text-[#5a6878]">Direct ledgers</td>
+                          <td className="py-1.5 px-3 font-mono text-[#5a6878]">{node.direct.length}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#5a6878]">{inr(directTotals.opening)}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#00e676]">{inr(directTotals.debit)}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#ff3d3d]">{inr(directTotals.credit)}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-[#e2e8f0]">{inr(directTotals.closing)}</td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-[#0a0d12] border-t border-[#252e3a]">
+                  <td className="py-2 px-3 text-[10px] uppercase tracking-wider text-[#5a6878] font-semibold" colSpan={2}>Summary</td>
+                  <td className="py-2 px-3" />
+                  <td className="py-2 px-3 text-right font-mono text-[#00e676] font-bold">{inr(s?.totalDebit ?? 0)}</td>
+                  <td className="py-2 px-3 text-right font-mono text-[#ff3d3d] font-bold">{inr(s?.totalCredit ?? 0)}</td>
+                  <td className="py-2 px-3 text-right font-mono font-bold" style={{ color: netProfit >= 0 ? 'var(--chart-3)' : 'var(--chart-5)' }}>{inr(netProfit)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2 flex justify-between"><span className="text-[#5a6878]">Assets</span><span className="font-mono text-[#00d4ff]">{inr(s?.assets ?? 0)}</span></div>
+            <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2 flex justify-between"><span className="text-[#5a6878]">Liabilities</span><span className="font-mono text-[#ff3d3d]">{inr(s?.liabilities ?? 0)}</span></div>
+            <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2 flex justify-between"><span className="text-[#5a6878]">Income</span><span className="font-mono text-[#00e676]">{inr(s?.income ?? 0)}</span></div>
+            <div className="rounded-lg bg-[#0a0d12] border border-[#252e3a] p-2 flex justify-between"><span className="text-[#5a6878]">Expenses</span><span className="font-mono text-[#f5a623]">{inr(s?.expenses ?? 0)}</span></div>
+          </div>
+          <DialogFooter>
+            <button onClick={() => setSummaryOpen(false)} className="vc-btn-ghost">Close</button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ═══ Voucher entry dialog ═══ */}
+      <VoucherDialog open={voucherOpen} onOpenChange={setVoucherOpen} accounts={accounts} onSaved={fetchView} />
+
+      {/* ═══ Account form dialog ═══ */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
         <DialogContent aria-describedby={undefined} className="bg-[#161c24] border-[#252e3a] text-[#e2e8f0] sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-[#f5a623]">{editTarget ? 'Edit Account' : 'New Ledger Account'}</DialogTitle>
+            <DialogTitle className="text-[#f5a623]">{editTarget ? 'Edit Ledger' : 'New Ledger Account'}</DialogTitle>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Account Code</label>
-                <input value={form.accountCode} readOnly className="vc-input opacity-60" placeholder="Auto-generated on save" />
-              </div>
-              <div>
-                <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Status</label>
-                <select value={form.status} onChange={e => setForm(p => ({ ...p, status: e.target.value }))} className="vc-input appearance-none">
-                  {STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
-                </select>
-              </div>
-            </div>
             <div>
               <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Account Name *</label>
               <input value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} className="vc-input" placeholder="e.g. Cash" />
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Group</label>
-                <select value={form.group} onChange={e => setForm(p => ({ ...p, group: e.target.value }))} className="vc-input appearance-none">
-                  {GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Type</label>
-                <select value={form.type} onChange={e => setForm(p => ({ ...p, type: e.target.value }))} className="vc-input appearance-none">
-                  {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
-                </select>
+            <div>
+              <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Group (Tally head)</label>
+              <div className="rounded-lg border border-[#252e3a] bg-[var(--vc-bg2)] max-h-[190px] overflow-y-auto py-1">
+                {PRIMARY_GROUPS.map(p => (
+                  <div key={p}>
+                    <div className="px-2.5 py-1 text-[9px] uppercase tracking-wider font-bold" style={{ color: GROUP_META[p].color }}>{p}</div>
+                    <button type="button"
+                      onClick={() => setForm(prev => ({ ...prev, group: p, type: TYPE_BY_PRIMARY[p] }))}
+                      className={`w-full flex items-center justify-between px-3 py-1 text-[11px] text-left ${form.group === p ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:bg-[#141920]'}`}>
+                      <span>{p} <span className="text-[9px] opacity-70">(primary)</span></span>
+                      {form.group === p && <Check size={11} />}
+                    </button>
+                    {TALLY_SUBGROUPS[p].map(s => (
+                      <button type="button" key={s}
+                        onClick={() => setForm(prev => ({ ...prev, group: s, type: TYPE_BY_PRIMARY[primaryOf(s)] }))}
+                        className={`w-full flex items-center justify-between pl-6 pr-3 py-1 text-[11px] text-left ${form.group === s ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:bg-[#141920]'}`}>
+                        <span>{s}</span>
+                        {form.group === s && <Check size={11} />}
+                      </button>
+                    ))}
+                  </div>
+                ))}
               </div>
             </div>
             <div>
-              <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Parent Account</label>
-              <select value={form.parentAccount} onChange={e => setForm(p => ({ ...p, parentAccount: e.target.value }))} className="vc-input appearance-none">
-                <option value="">— None (top-level) —</option>
-                {parentOptions.map(o => <option key={o.code} value={o.code}>{o.code} — {o.name}</option>)}
+              <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Type (nature)</label>
+              <select value={form.type} onChange={e => setForm(p => ({ ...p, type: e.target.value }))} className="vc-input appearance-none">
+                {TYPES.map(t => <option key={t} value={t}>{t}</option>)}
               </select>
             </div>
-            <div>
-              <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Opening Balance (&#8377;)</label>
-              <input type="number" value={form.balance || ''} onChange={e => setForm(p => ({ ...p, balance: Number(e.target.value) }))} className="vc-input" placeholder="0" />
-            </div>
+            {!editTarget && (
+              <div>
+                <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Parent Account</label>
+                <select value={form.parentId} onChange={e => setForm(p => ({ ...p, parentId: e.target.value }))} className="vc-input appearance-none">
+                  <option value="">— None (top-level) —</option>
+                  {parentOptions.map(o => <option key={o.id} value={o.id}>{o.code} — {o.name}</option>)}
+                </select>
+              </div>
+            )}
+            {editTarget && (
+              <div>
+                <label className="text-[9px] uppercase tracking-[1.5px] text-[#5a6878] font-bold mb-1 block">Status</label>
+                <select value={form.isActive ? 'Active' : 'Inactive'} onChange={e => setForm(p => ({ ...p, isActive: e.target.value === 'Active' }))} className="vc-input appearance-none">
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+            )}
           </div>
           <DialogFooter>
             <button onClick={() => setFormOpen(false)} className="vc-btn-ghost">Cancel</button>
-            <button onClick={handleSubmit} disabled={submitting} className="vc-btn-primary flex items-center gap-1.5 disabled:opacity-50">
+            <button onClick={saveAccount} disabled={submitting} className="vc-btn-primary flex items-center gap-1.5 disabled:opacity-50">
               {submitting ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
               {editTarget ? 'Update' : 'Create'}
             </button>
@@ -369,18 +692,18 @@ export default function Ledger() {
         </DialogContent>
       </Dialog>
 
-      {/* Delete Dialog */}
+      {/* ═══ Delete dialog ═══ */}
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent className="bg-[#161c24] border-[#252e3a] text-[#e2e8f0]">
           <AlertDialogHeader>
-            <AlertDialogTitle className="text-[#ff3d3d]">Delete Account</AlertDialogTitle>
+            <AlertDialogTitle className="text-[#ff3d3d]">Delete Ledger</AlertDialogTitle>
             <AlertDialogDescription className="text-[#8899aa]">
-              Delete <strong className="text-[#f5a623]">{deleteTarget?.accountCode} - {deleteTarget?.name}</strong>? This cannot be undone.
+              Delete <strong className="text-[#f5a623]">{deleteTarget?.accountCode} — {deleteTarget?.name}</strong>? This cannot be undone and fails if the ledger has sub-ledgers or postings.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel className="vc-btn-ghost">Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} className="bg-[#ff3d3d] hover:bg-[#cc2020] text-white rounded-lg">Delete</AlertDialogAction>
+            <AlertDialogAction onClick={confirmDelete} className="bg-[#ff3d3d] hover:bg-[#cc2020] text-white rounded-lg">Delete</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
