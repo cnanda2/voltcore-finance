@@ -22,8 +22,10 @@ export const TALLY_SUBGROUPS: Record<PrimaryGroup, string[]> = {
     'Loans & Advances (Asset)',
     'Stock-in-Hand',
     'Deposits (Asset)',
+    'Misc. Expenses (ASSET)',
   ],
   Liabilities: [
+    'Current Liabilities',
     'Sundry Creditors',
     'Duties & Taxes',
     'Provisions',
@@ -31,14 +33,48 @@ export const TALLY_SUBGROUPS: Record<PrimaryGroup, string[]> = {
     'Secured Loans',
     'Unsecured Loans',
     'Bank OD A/c',
+    'Bank OCC A/c',
+    'Branch / Divisions',
   ],
   Capital: ['Capital Account', 'Reserves & Surplus'],
   Income: ['Sales Accounts', 'Direct Incomes', 'Indirect Incomes'],
   Expenses: ['Purchase Accounts', 'Direct Expenses', 'Indirect Expenses'],
 };
 
+// Built-in heads, captured before any custom group is registered.
+const BUILTIN_SUBGROUPS: Record<PrimaryGroup, string[]> = Object.fromEntries(
+  PRIMARY_GROUPS.map(p => [p, [...TALLY_SUBGROUPS[p]]]),
+) as Record<PrimaryGroup, string[]>;
+
+export function isBuiltinGroup(name: string): boolean {
+  const n = name.trim().toLowerCase();
+  return (PRIMARY_GROUPS as string[]).some(p => p.toLowerCase() === n)
+    || PRIMARY_GROUPS.some(p => BUILTIN_SUBGROUPS[p].some(s => s.toLowerCase() === n))
+    || n in SUBGROUP_ALIAS;
+}
+
+export function builtinSubGroupsOf(primary: PrimaryGroup): string[] {
+  return BUILTIN_SUBGROUPS[primary];
+}
+
+/**
+ * Replace the user-defined groups (FinAccountGroup rows) appended to
+ * TALLY_SUBGROUPS, so every helper here treats them like Tally heads.
+ * Built-in heads are never removed.
+ */
+export function registerCustomGroups(groups: { name: string; parent: string }[]): void {
+  for (const p of PRIMARY_GROUPS) TALLY_SUBGROUPS[p] = [...BUILTIN_SUBGROUPS[p]];
+  for (const g of groups) {
+    if (!(PRIMARY_GROUPS as string[]).includes(g.parent)) continue;
+    const list = TALLY_SUBGROUPS[g.parent as PrimaryGroup];
+    if (!list.includes(g.name)) list.push(g.name);
+  }
+}
+
 // Every selectable group value: the primaries plus every sub-group head.
-export const ALL_GROUPS: string[] = [...PRIMARY_GROUPS, ...Object.values(TALLY_SUBGROUPS).flat()];
+export function allGroups(): string[] {
+  return [...PRIMARY_GROUPS, ...Object.values(TALLY_SUBGROUPS).flat()];
+}
 
 // Legacy / alias group strings → their primary group.
 const ALIAS: Record<string, PrimaryGroup> = {
@@ -47,6 +83,10 @@ const ALIAS: Record<string, PrimaryGroup> = {
   equity: 'Capital', 'capital account': 'Capital',
   income: 'Income', 'direct income': 'Income', 'indirect income': 'Income', revenue: 'Income', sales: 'Income',
   expense: 'Expenses', expenses: 'Expenses', 'direct expense': 'Expenses', 'indirect expense': 'Expenses',
+  // Tally's own aliases for the direct/indirect heads and Reserves & Surplus.
+  'income (direct)': 'Income', 'income (indirect)': 'Income',
+  'expenses (direct)': 'Expenses', 'expenses (indirect)': 'Expenses',
+  'retained earnings': 'Capital',
 };
 
 const TYPE_TO_PRIMARY: Record<string, PrimaryGroup> = {
@@ -98,6 +138,12 @@ const SUBGROUP_ALIAS: Record<string, string> = {
   'duties & taxes': 'Duties & Taxes',
   'provision': 'Provisions',
   'provisions': 'Provisions',
+  // Tally ships these as aliases of existing heads, not as separate groups.
+  'income (direct)': 'Direct Incomes',
+  'income (indirect)': 'Indirect Incomes',
+  'expenses (direct)': 'Direct Expenses',
+  'expenses (indirect)': 'Indirect Expenses',
+  'retained earnings': 'Reserves & Surplus',
 };
 
 /**
@@ -132,6 +178,7 @@ const HEAD_RULES: Record<PrimaryGroup, [RegExp, string][]> = {
   Liabilities: [
     [/gst|\btds\b|tax|duties/, 'Duties & Taxes'],
     [/provision/, 'Provisions'],
+    [/\bocc\b|cash credit/, 'Bank OCC A/c'],
     [/overdraft|\bod\b|bank od/, 'Bank OD A/c'],
     [/secured loan|secured/, 'Secured Loans'],
     [/unsecured/, 'Unsecured Loans'],

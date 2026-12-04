@@ -2637,6 +2637,21 @@ model FinAccount {
   @@map("FinAccount")
 }
 
+// User-defined chart-of-accounts groups (Tally "List of Groups"), on top of
+// the built-in heads in src/lib/tally-groups.ts. FinAccount.group stores the
+// group name as text, so renaming a group rewrites it on its accounts.
+model FinAccountGroup {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  parent      String // primary group: Assets | Liabilities | Capital | Income | Expenses
+  description String?
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("FinAccountGroup")
+}
+
 // ── Finance – Journal Entry ──────────────────────────────────────────
 model FinJournalEntry {
   id              Int       @id @default(autoincrement())

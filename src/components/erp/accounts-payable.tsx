@@ -1,7 +1,7 @@
 ﻿'use client';
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Plus, Trash2, Loader2, Send, Save, FileText, CircleDot, Pencil, Search, Upload, CheckCircle2 } from 'lucide-react';
+import { Plus, Trash2, Loader2, Send, Save, FileText, Pencil, Search, Upload, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCurrentUserEmail } from '@/lib/current-user';
 import { useERPStore } from '@/store/erp-store';
@@ -480,12 +480,6 @@ export default function AccountsPayable() {
                 ))}
               </tbody></table></div>
             </div>
-
-            {/* Approval banner */}
-            <div className="bg-[#f5a623]/10 border border-[#f5a623]/30 rounded-xl p-4 flex items-center gap-3">
-              <div className="w-8 h-8 rounded-full bg-[#f5a623]/20 flex items-center justify-center"><CircleDot size={16} className="text-[#f5a623]" /></div>
-              <div><div className="text-[12px] font-semibold text-[#f5a623]">Approval Workflow Detected</div><div className="text-[11px] text-[#8899aa]">Next Approver: Finance Controller</div></div>
-            </div>
           </div>
 
           {/* RIGHT — Invoice Scan Panel */}
@@ -516,7 +510,7 @@ export default function AccountsPayable() {
               </div>
             </div>
             <div className="px-4 py-3 border-t border-[#252e3a] flex items-center justify-between">
-              <div><div className="text-[10px] text-[#8899aa]">File: {form.billNo ? `${form.billNo.replace(/\//g, '_')}_INV.pdf` : 'No file'}</div><div className="text-[10px] text-[#00d4ff]">OCR Confidence: 98.2%</div></div>
+              <div><div className="text-[10px] text-[#8899aa]">File: {form.billNo ? `${form.billNo.replace(/\//g, '_')}_INV.pdf` : 'No file'}</div><div className="text-[10px] text-[#5a6878]">OCR auto-read: coming soon</div></div>
               <label className="p-2 rounded-lg bg-[#252e3a] hover:bg-[#2a3545] cursor-pointer"><Upload size={14} className="text-[#8899aa]" /><input type="file" accept=".pdf,.jpg,.png" className="hidden" /></label>
             </div>
           </div>

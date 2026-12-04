@@ -9,8 +9,8 @@ export const MODULE_TREE: Record<string, string[]> = {
   procurement: ['procurement', 'procurement-pr', 'procurement-rfq', 'procurement-po-register', 'procurement-material-tracking', 'po-approval-stepper', 'rfq-comparison-matrix', 'grn-3way-match'],
   // Legacy alias: the old "Finance" menu was merged into "Finance & Accounts".
   // Kept so accounts whose saved grants still say 'finance' keep their access.
-  finance: ['finance', 'finance-accounts', 'finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'journal-entries', 'bank-cash', 'fin-bank-reconciliation', 'taxation', 'budget', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'notifications-ultra'],
-  sales: ['sales', 'sales-tax-invoices', 'sales-orders', 'sales-quotations', 'fin-credit-notes', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-revenue-forecast', 'sales-client-accounts'],
+  finance: ['finance', 'finance-accounts', 'finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'journal-entries', 'bank-cash', 'fin-bank-reconciliation', 'taxation', 'budget', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'notifications-ultra', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups'],
+  sales: ['sales', 'sales-tax-invoices', 'sales-orders', 'sales-quotations', 'fin-credit-notes', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-revenue-forecast', 'sales-client-accounts', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors'],
   projects: ['projects', 'project-list', 'project-hierarchy', 'budget', 'boq-entry', 'job-progress', 'sites', 'scrap-entry'],
   assets: ['assets', 'equipment', 'permits', 'safety'],
   // A dedicated "self-service" group for employees
@@ -21,8 +21,8 @@ export const MODULE_TREE: Record<string, string[]> = {
   'login-role': ['fin-user-management', 'notifications-ultra'],
   'master-setup': ['fin-sites', 'fin-jobs', 'fin-items', 'fin-clients', 'procurement-vendors', 'employees'],
   inventory: ['site-store', 'material-receipt', 'material-issue-wip', 'stock-ledger', 'scrap-entry'],
-  'sales-billing': ['sales-orders', 'sales-quotations', 'ra-work-slider', 'sales-tax-invoices', 'receipt-entry'],
-  'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync'],
+  'sales-billing': ['sales-orders', 'sales-quotations', 'ra-work-slider', 'sales-tax-invoices', 'receipt-entry', 'fin-credit-notes', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-client-accounts'],
+  'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups'],
   'petty-cash': ['fin-petty-cash-custodian', 'fin-petty-cash', 'fin-petty-cash-approval-queue', 'fin-petty-cash-replenishment', 'fin-petty-cash-fund-allocation', 'fin-petty-cash-ledger', 'fin-petty-cash-reconciliation', 'fin-fund-master', 'fin-cash-request'],
   mis: ['report-drilldown', 'po-cost-tree', 'customer-profitability', 'budget'],
 }
@@ -99,6 +99,9 @@ export type ModuleId =
    | 'sales-opportunity-pipeline' | 'sales-tender-register' | 'sales-revenue-forecast' | 'sales-client-accounts'
    // Tabbed-dashboard screens
    | 'receipt-entry' | 'material-receipt'
+   // Tally-style registers and vouchers
+   | 'quick-sales-entry' | 'sales-register' | 'day-book' | 'sundry-debtors-creditors'
+   | 'debit-note' | 'contra-voucher' | 'quick-purchase-entry' | 'account-groups'
   // Projects sub-modules
   | 'project-list'
   | 'project-hierarchy'
@@ -252,6 +255,13 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'sales-tax-invoices', icon: 'FileText', label: 'Tax Invoices', section: 'Sales & Billing' },
     { id: 'receipt-entry', icon: 'ArrowUpCircle', label: 'Receipt Entry', section: 'Sales & Billing' },
     { id: 'fin-credit-notes', icon: 'Files', label: 'Credit Notes', section: 'Sales & Billing' },
+    { id: 'quick-sales-entry', icon: 'Zap', label: 'Quick Sales Entry', section: 'Sales & Billing' },
+    { id: 'sales-register', icon: 'BarChart3', label: 'Sales Register', section: 'Tally Registers' },
+    { id: 'day-book', icon: 'BookOpen', label: 'Day Book', section: 'Tally Registers' },
+    { id: 'sundry-debtors-creditors', icon: 'Users', label: 'Sundry Debtors & Creditors', section: 'Tally Registers' },
+    { id: 'sales-opportunity-pipeline', icon: 'TrendingUp', label: 'Opportunity Pipeline', section: 'Business Development' },
+    { id: 'sales-tender-register', icon: 'ClipboardList', label: 'Tender Register', section: 'Business Development' },
+    { id: 'sales-client-accounts', icon: 'Users', label: 'Client Accounts', section: 'Business Development' },
   ],
   'finance-accounts': [
     { id: 'finance-dashboard', icon: 'BarChart3', label: 'Dashboard', section: 'Overview' },
@@ -259,6 +269,10 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'ledger', icon: 'BookOpen', label: 'Ledger', section: 'General Ledger' },
     { id: 'journal-entries', icon: 'FileEdit', label: 'Journal Entries', section: 'General Ledger' },
     { id: 'create-journal-entry', icon: 'FilePlus', label: 'Create Journal Entry', section: 'General Ledger' },
+    { id: 'account-groups', icon: 'Layers', label: 'Account Groups', section: 'General Ledger' },
+    { id: 'contra-voucher', icon: 'ArrowRightLeft', label: 'Contra Voucher', section: 'General Ledger' },
+    { id: 'debit-note', icon: 'Receipt', label: 'Debit Note', section: 'Accounts Payable' },
+    { id: 'quick-purchase-entry', icon: 'ShoppingBag', label: 'Quick Purchase Entry', section: 'Accounts Payable' },
 
     { id: 'accounts-payable', icon: 'ArrowDownCircle', label: 'Accounts Payable', section: 'Accounts Payable' },
     { id: 'fin-payments', icon: 'Send', label: 'Payment Center', section: 'Accounts Payable' },
@@ -443,6 +457,14 @@ export const MODULE_CONFIG: Record<string, ModuleConfig> = {
   'fin-payments': { title: 'Payment Center', breadcrumb: 'Finance › Payment Center' },
   'fin-payment-advices': { title: 'Payment Advices', breadcrumb: 'Finance › Payment Advices' },
   'fin-credit-notes': { title: 'Credit Notes', breadcrumb: 'Sales › Credit Notes' },
+  'quick-sales-entry': { title: 'Quick Sales Entry', breadcrumb: 'Sales & Billing › Quick Sales Entry' },
+  'sales-register': { title: 'Sales Register', breadcrumb: 'Sales & Billing › Sales Register' },
+  'day-book': { title: 'Day Book', breadcrumb: 'Sales & Billing › Day Book' },
+  'sundry-debtors-creditors': { title: 'Sundry Debtors & Creditors', breadcrumb: 'Sales & Billing › Sundry Debtors & Creditors' },
+  'debit-note': { title: 'Debit Note', breadcrumb: 'Finance & Accounts › Debit Note' },
+  'contra-voucher': { title: 'Contra Voucher', breadcrumb: 'Finance & Accounts › Contra Voucher' },
+  'quick-purchase-entry': { title: 'Quick Purchase Entry', breadcrumb: 'Finance & Accounts › Quick Purchase Entry' },
+  'account-groups': { title: 'Account Groups', breadcrumb: 'Finance & Accounts › Account Groups' },
   'fin-work-orders': { title: 'Customer Work Orders', breadcrumb: 'Finance › Accounts Receivable › Customer Work Orders' },
   'fin-bank-reconciliation': { title: 'Bank Reconciliation', breadcrumb: 'Finance › Bank Reconciliation' },
   'tally-sync': { title: 'Tally Sync', breadcrumb: 'Finance › Tally Sync (CA-Grade)' },

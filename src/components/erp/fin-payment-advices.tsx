@@ -75,21 +75,6 @@ function numToWords(n: number): string {
   return s.trim() + ' Only';
 }
 
-function mockLine(billNo: string, invAmount: number, tdsAmount: number, remarks: string, month = ''): Line {
-  const amount = invAmount - tdsAmount;
-  return { billNo, invDate: '2025-01-15', month, invAmount, tdsAmount, amount, paidAmount: amount, balanceAmount: 0, remarks, voucherNo: '' };
-}
-
-function generateMockAdvices(): Advice[] {
-  return [
-    { id: 1, adviceNo: 'PA/2024-25/001', partyId: 1, party: { id: 1, name: 'Bharat Heavy Electricals Ltd', code: 'BHEL', pan: null }, totalAmount: 1500000, paymentDate: '2024-12-15T00:00:00', paymentMode: 'NEFT', referenceNo: 'UTR/NEFT/241215/001', notes: 'Payment for Nov 2024 billing', supplierName: 'Bharat Heavy Electricals Ltd', vendorCode: 'BHEL', panNo: 'AABCB1234F', bankName: 'SBI', accountNo: '12345678901', ifscCode: 'SBIN0001234', siteId: null, site: null, poId: null, po: null, jobCode: 'JOB-2026-001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma', status: 'Approved', lines: [mockLine('BHEL/INV/001', 900000, 0, 'Phase 1 billing', 'Nov-24'), mockLine('BHEL/INV/002', 600000, 0, 'Material supply', 'Nov-24')] },
-    { id: 2, adviceNo: 'PA/2024-25/002', partyId: 2, party: { id: 2, name: 'Tata Projects Ltd', code: 'TPL', pan: null }, totalAmount: 2200000, paymentDate: '2025-01-10T00:00:00', paymentMode: 'RTGS', referenceNo: 'UTR/RTGS/250110/002', notes: 'December 2024 progress billing', supplierName: 'Tata Projects Ltd', vendorCode: 'TPL', panNo: 'AAACT1234D', bankName: 'HDFC Bank', accountNo: '50200012345', ifscCode: 'HDFC0001234', siteId: null, site: null, poId: null, po: null, jobCode: 'JOB-2026-002', costCenter: 'CC-SIT-002', department: 'Projects', projectManager: 'A. Verma', status: 'Paid', lines: [mockLine('TPL/INV/101', 1200000, 0, 'Civil works', 'Dec-24'), mockLine('TPL/INV/102', 1000000, 0, 'Electrical works', 'Dec-24')] },
-    { id: 3, adviceNo: 'PA/2024-25/003', partyId: 3, party: { id: 3, name: 'Larsen & Toubro Ltd', code: 'L&T', pan: null }, totalAmount: 3500000, paymentDate: '2025-02-20T00:00:00', paymentMode: 'Bank Transfer', referenceNo: 'TRF/250220/003', notes: 'January billing — Phase 2', supplierName: 'Larsen & Toubro Ltd', vendorCode: 'LNT', panNo: 'AAACL1234G', bankName: 'ICICI Bank', accountNo: '000601234567', ifscCode: 'ICIC0000006', siteId: null, site: null, poId: null, po: null, jobCode: 'JOB-2026-003', costCenter: 'CC-SIT-003', department: 'Operations', projectManager: 'P. Iyer', status: 'Draft', lines: [mockLine('LT/INV/201', 2000000, 0, 'Structural steelwork', 'Jan-25'), mockLine('LT/INV/202', 1500000, 0, 'MEP works', 'Jan-25')] },
-    { id: 4, adviceNo: 'PA/2024-25/004', partyId: 1, party: { id: 1, name: 'Bharat Heavy Electricals Ltd', code: 'BHEL', pan: null }, totalAmount: 800000, paymentDate: '2025-03-05T00:00:00', paymentMode: 'Cheque', referenceNo: 'CHQ/004567', notes: 'Advance payment for supply order', supplierName: 'Bharat Heavy Electricals Ltd', vendorCode: 'BHEL', panNo: 'AABCB1234F', bankName: 'SBI', accountNo: '12345678901', ifscCode: 'SBIN0001234', siteId: null, site: null, poId: null, po: null, jobCode: 'JOB-2026-004', costCenter: 'CC-SIT-004', department: 'Projects', projectManager: 'S. Rao', status: 'Approved', lines: [mockLine('BHEL/ADV/003', 800000, 0, 'Advance — Turbine spares', 'Mar-25')] },
-    { id: 5, adviceNo: 'PA/2024-25/005', partyId: 2, party: { id: 2, name: 'Tata Projects Ltd', code: 'TPL', pan: null }, totalAmount: 1750000, paymentDate: '2025-04-12T00:00:00', paymentMode: 'IMPS', referenceNo: 'IMPS/250412/005', notes: 'February billing settlement', supplierName: 'Tata Projects Ltd', vendorCode: 'TPL', panNo: 'AAACT1234D', bankName: 'HDFC Bank', accountNo: '50200012345', ifscCode: 'HDFC0001234', siteId: null, site: null, poId: null, po: null, jobCode: 'JOB-2026-005', costCenter: 'CC-SIT-005', department: 'Projects', projectManager: 'M. Khan', status: 'Draft', lines: [mockLine('TPL/INV/103', 1000000, 0, 'Installation charges', 'Feb-25'), mockLine('TPL/INV/104', 750000, 0, 'Testing & commissioning', 'Feb-25')] },
-  ];
-}
-
 const PA_COLUMNS: ExportColumn<Advice>[] = [
   { header: 'Advice No', accessor: 'adviceNo' },
   { header: 'Date', accessor: (r) => r.paymentDate?.split('T')[0] ?? '' },
@@ -233,8 +218,8 @@ export default function FinPaymentAdvices() {
       try {
         const r = await fetch(`/api/fin/payment-advices${qs ? '?' + qs : ''}`);
         const rj = await r.json();
-        if (rj.success && rj.data?.length) { setRecords(rj.data); } else { setRecords(generateMockAdvices()); toast.info('Showing sample data — no server records found'); }
-      } catch { setRecords(generateMockAdvices()); toast.info('Sample data — API unavailable'); }
+        if (rj.success) { setRecords(rj.data ?? []); } else { setRecords([]); toast.error(rj.error || 'Failed to load payment advices'); }
+      } catch { setRecords([]); toast.error('Failed to load payment advices'); }
       try {
         const r = await fetch('/api/fin/parties');
         const rj = await r.json();

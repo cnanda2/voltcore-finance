@@ -29,29 +29,6 @@ interface FormData {
 const EMPTY_FORM: FormData = { invoiceNo: '', invoiceDate: new Date().toISOString().split('T')[0], dueDate: '', customerId: 0, siteId: 0, jobCode: '', placeOfSupply: '', poNo: '', gstMode: 'intra' };
 const EMPTY_ITEM: Item = { description: '', hsnSac: '998717', uom: 'LOT', quantity: 1, rate: 0, taxableValue: 0, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, total: 0 };
 
-const mockCustomers: Customer[] = [
-  { id: 1, name: 'Aarav Infotech Solutions', gstin: '24AAJCS1234A1Z5', stateCode: '24', address: 'SG Highway, Ahmedabad, Gujarat' },
-  { id: 2, name: 'Meera Enterprises', gstin: '27AACPM5678B1Z6', stateCode: '27', address: 'FC Road, Pune, Maharashtra' },
-  { id: 3, name: 'Vikram Traders', gstin: '29AAKPV9012C1Z7', stateCode: '29', address: 'MG Road, Bangalore, Karnataka' },
-  { id: 4, name: 'Ananya Constructions', gstin: '08AAHCA3456D1Z8', stateCode: '08', address: 'MI Road, Jaipur, Rajasthan' },
-];
-
-function generateMockInvoices(): Invoice[] {
-  const today = new Date();
-  const d = (offset: number) => { const dt = new Date(today); dt.setDate(dt.getDate() + offset); return dt.toISOString().split('T')[0]; };
-
-  return [
-    { id: 1, invoiceNo: 'GSTIN/2024-25/001', invoiceDate: d(-30), dueDate: d(-15), customerId: 1, customerName: 'Aarav Infotech Solutions', customerGstin: '24AAJCS1234A1Z5', customerStateCode: '24', placeOfSupply: 'Ahmedabad', poNo: 'PO-2024-001', poDate: d(-35), taxableAmount: 100000, cgstAmount: 9000, sgstAmount: 9000, igstAmount: 0, totalAmount: 118000, amountInWords: 'One Lakh Eighteen Thousand Only', status: 'Paid', items: [{ id: 1, description: 'Software Development Services', hsnSac: '998312', uom: 'LOT', quantity: 1, rate: 100000, taxableValue: 100000, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 9000, sgstAmount: 9000, igstAmount: 0, total: 118000 }] },
-    { id: 2, invoiceNo: 'GSTIN/2024-25/002', invoiceDate: d(-20), dueDate: d(-5), customerId: 2, customerName: 'Meera Enterprises', customerGstin: '27AACPM5678B1Z6', customerStateCode: '27', placeOfSupply: 'Pune', poNo: 'PO-2024-002', poDate: d(-25), taxableAmount: 250000, cgstAmount: 22500, sgstAmount: 22500, igstAmount: 0, totalAmount: 295000, amountInWords: 'Two Lakh Ninety-Five Thousand Only', status: 'Unpaid', items: [{ id: 2, description: 'Consulting & Advisory Services', hsnSac: '998314', uom: 'HRS', quantity: 50, rate: 5000, taxableValue: 250000, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 22500, sgstAmount: 22500, igstAmount: 0, total: 295000 }] },
-    { id: 3, invoiceNo: 'GSTIN/2024-25/003', invoiceDate: d(-45), dueDate: d(-30), customerId: 3, customerName: 'Vikram Traders', customerGstin: '29AAKPV9012C1Z7', customerStateCode: '29', placeOfSupply: 'Bangalore', poNo: 'PO-2024-003', poDate: d(-50), taxableAmount: 180000, cgstAmount: 0, sgstAmount: 0, igstAmount: 32400, totalAmount: 212400, amountInWords: 'Two Lakh Twelve Thousand Four Hundred Only', status: 'Overdue', items: [{ id: 3, description: 'IT Infrastructure Support', hsnSac: '998316', uom: 'MON', quantity: 3, rate: 60000, taxableValue: 180000, cgstPercent: 0, sgstPercent: 0, igstPercent: 18, cgstAmount: 0, sgstAmount: 0, igstAmount: 32400, total: 212400 }] },
-    { id: 4, invoiceNo: 'GSTIN/2024-25/004', invoiceDate: d(-10), dueDate: d(5), customerId: 4, customerName: 'Ananya Constructions', customerGstin: '08AAHCA3456D1Z8', customerStateCode: '08', placeOfSupply: 'Jaipur', poNo: 'PO-2024-004', poDate: d(-15), taxableAmount: 75000, cgstAmount: 6750, sgstAmount: 6750, igstAmount: 0, totalAmount: 88500, amountInWords: 'Eighty-Eight Thousand Five Hundred Only', status: 'Paid', items: [{ id: 4, description: 'Structural Design & Drawing', hsnSac: '998323', uom: 'LOT', quantity: 1, rate: 75000, taxableValue: 75000, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 6750, sgstAmount: 6750, igstAmount: 0, total: 88500 }] },
-    { id: 5, invoiceNo: 'GSTIN/2024-25/005', invoiceDate: d(-60), dueDate: d(-45), customerId: 1, customerName: 'Aarav Infotech Solutions', customerGstin: '24AAJCS1234A1Z5', customerStateCode: '24', placeOfSupply: 'Ahmedabad', poNo: 'PO-2024-005', poDate: d(-65), taxableAmount: 450000, cgstAmount: 0, sgstAmount: 0, igstAmount: 81000, totalAmount: 531000, amountInWords: 'Five Lakh Thirty-One Thousand Only', status: 'Paid', items: [{ id: 5, description: 'Annual Maintenance Contract', hsnSac: '998315', uom: 'LOT', quantity: 1, rate: 450000, taxableValue: 450000, cgstPercent: 0, sgstPercent: 0, igstPercent: 18, cgstAmount: 0, sgstAmount: 0, igstAmount: 81000, total: 531000 }] },
-    { id: 6, invoiceNo: 'GSTIN/2024-25/006', invoiceDate: d(-5), dueDate: d(10), customerId: 2, customerName: 'Meera Enterprises', customerGstin: '27AACPM5678B1Z6', customerStateCode: '27', placeOfSupply: 'Pune', poNo: 'PO-2024-006', poDate: d(-10), taxableAmount: 120000, cgstAmount: 10800, sgstAmount: 10800, igstAmount: 0, totalAmount: 141600, amountInWords: 'One Lakh Forty-One Thousand Six Hundred Only', status: 'Unpaid', items: [{ id: 6, description: 'Cloud Migration Services', hsnSac: '998318', uom: 'LOT', quantity: 1, rate: 120000, taxableValue: 120000, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 10800, sgstAmount: 10800, igstAmount: 0, total: 141600 }] },
-    { id: 7, invoiceNo: 'GSTIN/2024-25/007', invoiceDate: d(-90), dueDate: d(-75), customerId: 3, customerName: 'Vikram Traders', customerGstin: '29AAKPV9012C1Z7', customerStateCode: '29', placeOfSupply: 'Bangalore', poNo: 'PO-2024-007', poDate: d(-95), taxableAmount: 60000, cgstAmount: 5400, sgstAmount: 5400, igstAmount: 0, totalAmount: 70800, amountInWords: 'Seventy Thousand Eight Hundred Only', status: 'Cancelled', items: [{ id: 7, description: 'Website Development', hsnSac: '998312', uom: 'LOT', quantity: 1, rate: 60000, taxableValue: 60000, cgstPercent: 9, sgstPercent: 9, igstPercent: 0, cgstAmount: 5400, sgstAmount: 5400, igstAmount: 0, total: 70800 }] },
-    { id: 8, invoiceNo: 'GSTIN/2024-25/008', invoiceDate: d(-15), dueDate: d(0), customerId: 4, customerName: 'Ananya Constructions', customerGstin: '08AAHCA3456D1Z8', customerStateCode: '08', placeOfSupply: 'Jaipur', poNo: 'PO-2024-008', poDate: d(-20), taxableAmount: 320000, cgstAmount: 0, sgstAmount: 0, igstAmount: 57600, totalAmount: 377600, amountInWords: 'Three Lakh Seventy-Seven Thousand Six Hundred Only', status: 'Overdue', items: [{ id: 8, description: 'Interior Design & Execution', hsnSac: '998324', uom: 'LOT', quantity: 1, rate: 320000, taxableValue: 320000, cgstPercent: 0, sgstPercent: 0, igstPercent: 18, cgstAmount: 0, sgstAmount: 0, igstAmount: 57600, total: 377600 }] },
-  ];
-}
-
 export default function SalesTaxInvoices() {
   const [records, setRecords] = useState<Invoice[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -76,15 +53,13 @@ export default function SalesTaxInvoices() {
       const [ij, cj, sj] = await Promise.all([inv.json(), c.json(), st.json()]);
       const invOk = ij.success && Array.isArray(ij.data) && ij.data.length > 0;
       const custOk = cj.success && Array.isArray(cj.data) && cj.data.length > 0;
-      if (invOk) setRecords(ij.data);
-      else { setRecords(generateMockInvoices()); toast.info('Showing sample data — API unavailable'); }
-      if (custOk) setCustomers(cj.data);
-      else setCustomers(mockCustomers);
+      if (ij.success && Array.isArray(ij.data)) setRecords(ij.data);
+      else { setRecords([]); toast.error('Failed to load tax invoices'); }
+      if (cj.success && Array.isArray(cj.data)) setCustomers(cj.data);
       if (sj.success && Array.isArray(sj.data)) setSites(sj.data);
     } catch {
-      setRecords(generateMockInvoices());
-      setCustomers(mockCustomers);
-      toast.info('Showing sample data — API unavailable');
+      setRecords([]);
+      toast.error('Failed to load tax invoices — API unavailable');
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { fetch_(); }, [fetch_]);

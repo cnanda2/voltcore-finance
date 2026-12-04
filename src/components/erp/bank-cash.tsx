@@ -51,6 +51,11 @@ export default function BankCash() {
     [transactions, selectedAccount]
   );
 
+  const openingBalance = useMemo(
+    () => selectedAccount ? (accounts.find(a => a.id === selectedAccount)?.balance ?? 0) : totalBalance,
+    [accounts, selectedAccount, totalBalance]
+  );
+
   // Bank Book: Date / Particulars / Debit / Credit with running balance (ascending by date)
   const bankBookRows = useMemo(() => {
     const rows = filteredTxns
@@ -68,9 +73,9 @@ export default function BankCash() {
           balance: t.balance ?? 0,
         };
       });
-    let running = 0;
+    let running = openingBalance;
     return rows.map(r => ({ ...r, running: (running = running + r.credit - r.debit) }));
-  }, [filteredTxns]);
+  }, [filteredTxns, openingBalance]);
 
   const bankBookTotalDebit = bankBookRows.reduce((s, r) => s + r.debit, 0);
   const bankBookTotalCredit = bankBookRows.reduce((s, r) => s + r.credit, 0);
@@ -81,7 +86,7 @@ export default function BankCash() {
       .slice()
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id))
       .map(c => {
-        const isCredit = c.type === 'Credit' || c.paymentMode !== 'Cash';
+        const isCredit = c.type === 'Credit';
         return {
           id: c.id,
           date: c.date?.split('T')[0] ?? '',

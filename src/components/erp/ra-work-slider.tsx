@@ -22,13 +22,6 @@ const RA_COLUMNS: ExportColumn<RaBill>[] = [
   { header: 'Status', accessor: 'status' },
 ];
 
-function generateMock(): RaBill[] {
-  return [
-    { id: 1, raNo: 'RA-2026-001', raDate: new Date(Date.now() - 86400000 * 25).toISOString().split('T')[0], siteCode: 'BALCO', jobCode: 'JOB-2026-001', jobName: 'Boiler Erection', poNo: 'PO-2026-021', poTotal: 29400000, workPercent: 30, previousWork: 0, billedSoFar: 0, billAmount: 8820000, deducted: 882000, withholding: 10, netRavFor: 7938000, invoiceNo: null, status: 'Approved', remarks: null },
-    { id: 2, raNo: 'RA-2026-002', raDate: new Date(Date.now() - 86400000 * 8).toISOString().split('T')[0], siteCode: 'NTPC', jobCode: 'JOB-2026-002', jobName: 'TG Deck Civil', poNo: 'PO-2026-022', poTotal: 84000000, workPercent: 45, previousWork: 30, billedSoFar: 25200000, billAmount: 12600000, deducted: 0, withholding: 0, netRavFor: 12600000, invoiceNo: null, status: 'Submitted', remarks: 'Second RA' },
-  ];
-}
-
 export default function RaWorkSlider() {
   const [rows, setRows] = useState<RaBill[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,9 +33,9 @@ export default function RaWorkSlider() {
     setLoading(true);
     try {
       const j = await fetch('/api/fin/ra-bills').then(r => r.json());
-      if (j.success && j.data?.length) setRows(j.data);
-      else { setRows(generateMock()); toast.info('Sample data shown'); }
-    } catch { setRows(generateMock()); toast.info('Sample data shown'); }
+      if (j.success && Array.isArray(j.data)) setRows(j.data);
+      else { setRows([]); toast.error('Failed to load RA bills'); }
+    } catch { setRows([]); toast.error('Failed to load RA bills — API unavailable'); }
     finally { setLoading(false); }
   };
   useEffect(() => { fetchData(); }, []);

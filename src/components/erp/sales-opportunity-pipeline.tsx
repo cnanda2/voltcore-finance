@@ -33,31 +33,6 @@ interface Opportunity {
   stageHistory: StageHistory[];
 }
 
-function generateMockOpportunities(): Opportunity[] {
-  const now = new Date(); const d = (off: number) => new Date(now.getTime() + off * 86400000).toISOString().split('T')[0];
-  const baseOpp = (id: number, overrides: Partial<Opportunity>): Opportunity => ({
-    id, projectName: '', clientName: '', value: 0, sector: 'Power', winProbability: 50, dueDate: d(30),
-    bdOwner: 'Amit Sharma', stage: 'Identify', scope: '', contacts: [], documents: [], bidCosts: [], competitors: [],
-    notes: '', goNoGo: [
-      { label: 'Budget Available', checked: false, signOff: '' },
-      { label: 'Technical Capability', checked: false, signOff: '' },
-      { label: 'Resource Available', checked: false, signOff: '' },
-      { label: 'Strategic Fit', checked: false, signOff: '' },
-    ],
-    stageHistory: [{ stage: 'Identify', timestamp: new Date().toLocaleString('en-IN', { hour12: false, day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) }],
-    ...overrides,
-  });
-  return [
-    baseOpp(1, { projectName:'Barh STPP Switchyard Package', clientName:'NTPC Limited', value:450000000, sector:'Power', winProbability:65, dueDate:d(45), bdOwner:'Amit Sharma', stage:'Bid Prep', scope:'Design, supply & install 500kV switchyard including GIS, busbars, protection relays.','contacts':[{name:'Rajiv Mehta',role:'CPO',phone:'+91-9876543001',email:'rajiv@ntpc.co.in'}],'documents':[{name:'RFP Document',type:'Technical',uploadDate:d(-10),status:'Uploaded'},{name:'Employer Requirements',type:'Commercial',uploadDate:d(-10),status:'Uploaded'}],bidCosts:[{item:'Pre-bid Engineering',estimated:850000,actual:720000},{item:'Site Visit & Data Collection',estimated:350000,actual:310000}],competitors:[{name:'L&T Ltd',estimatedBid:480000000,strengths:'Strong local presence',weaknesses:'Premium pricing'}],stageHistory:[{stage:'Identify',timestamp:'10-Apr-2026 09:30'},{stage:'Qualify',timestamp:'18-Apr-2026 14:15'},{stage:'Bid Prep',timestamp:'25-Apr-2026 11:00'}] }),
-    baseOpp(2, { projectName:'Jharia Mine Electrical Infrastructure', clientName:'Coal India Ltd', value:285000000, sector:'Mining', winProbability:55, dueDate:d(30), bdOwner:'Rohit Joshi', stage:'Submitted', scope:'Complete electrical infrastructure for underground mine expansion including MV switchgear, transformers, cable networks.','contacts':[{name:'Suresh Pandey',role:'GM - Projects',phone:'+91-9876543002',email:'suresh@coalindia.in'}],'documents':[{name:'Technical Proposal',type:'Technical',uploadDate:d(-5),status:'Uploaded'},{name:'Commercial Bid',type:'Commercial',uploadDate:d(-5),status:'Uploaded'}],bidCosts:[{item:'Engineering Design',estimated:1200000,actual:980000},{item:'Proposal Preparation',estimated:600000,actual:550000}],competitors:[{name:'Siemens India',estimatedBid:300000000,strengths:'Technology leader',weaknesses:'Higher cost'}],stageHistory:[{stage:'Identify',timestamp:'15-Mar-2026 10:00'},{stage:'Qualify',timestamp:'28-Mar-2026 16:30'},{stage:'Bid Prep',timestamp:'05-Apr-2026 09:00'},{stage:'Submitted',timestamp:'20-Apr-2026 15:00'}] }),
-    baseOpp(3, { projectName:'Mahan Smelter Electrical BOP', clientName:'Hindalco Industries', value:620000000, sector:'Industrial', winProbability:40, dueDate:d(60), bdOwner:'Priya Verma', stage:'Qualify', scope:'Complete electrical balance of plant for 360 KTPA aluminium smelter expansion.','contacts':[{name:'Vikram Agarwal',role:'VP - Projects',phone:'+91-9876543003',email:'vikram@hindalco.com'}],'documents':[{name:'Pre-Qualification Document',type:'Technical',uploadDate:d(-3),status:'Uploaded'}],bidCosts:[{item:'Technical Study',estimated:2000000,actual:1500000}],competitors:[{name:'ABB India',estimatedBid:650000000,strengths:'Automation expertise',weaknesses:'Limited power experience'}],stageHistory:[{stage:'Identify',timestamp:'01-Apr-2026 11:00'},{stage:'Qualify',timestamp:'15-Apr-2026 10:30'}] }),
-    baseOpp(4, { projectName:'BALCO CPP 540 MW BOP', clientName:'BALCO (Vedanta)', value:390000000, sector:'Power', winProbability:80, dueDate:d(-15), bdOwner:'Amit Sharma', stage:'Won', scope:'BOP electrical works for 540 MW captive power plant.','contacts':[{name:'Anil Dubey',role:'Head - Electrical',phone:'+91-9876543004',email:'anil@balco.in'}],'documents':[{name:'Technical Proposal',type:'Technical',uploadDate:d(-60),status:'Uploaded'},{name:'Commercial Bid',type:'Commercial',uploadDate:d(-60),status:'Uploaded'}],bidCosts:[{item:'Engineering',estimated:1500000,actual:1200000},{item:'Proposal',estimated:500000,actual:450000}],competitors:[{name:'BHEL',estimatedBid:420000000,strengths:'PSU preference',weaknesses:'Long delivery'}],stageHistory:[{stage:'Identify',timestamp:'10-Feb-2026 09:00'},{stage:'Qualify',timestamp:'20-Feb-2026 14:00'},{stage:'Bid Prep',timestamp:'05-Mar-2026 10:00'},{stage:'Submitted',timestamp:'25-Mar-2026 16:00'},{stage:'Negotiate',timestamp:'05-Apr-2026 11:30'},{stage:'Won',timestamp:'02-May-2026 15:00'}] }),
-    baseOpp(5, { projectName:'Vijayanagar Steel Cabling Works', clientName:'JSW Steel Ltd', value:175000000, sector:'Industrial', winProbability:25, dueDate:d(40), bdOwner:'Sneha Patel', stage:'Identify', scope:'HT/LT cable laying, termination and testing for expansion phase III.','contacts':[{name:'Kiran Shetty',role:'DGM - Electrical',phone:'+91-9876543005',email:'kiran@jsw.in'}],'documents':[],bidCosts:[],competitors:[{name:'KEC International',estimatedBid:180000000,strengths:'Cabling specialist',weaknesses:''}],stageHistory:[{stage:'Identify',timestamp:'20-Apr-2026 10:00'}] }),
-    baseOpp(6, { projectName:'Neyveli Lignite Handling E&I', clientName:'NLC India Ltd', value:510000000, sector:'Mining', winProbability:45, dueDate:d(75), bdOwner:'Vikram Singh', stage:'Bid Prep', scope:'Electrical & instrumentation for belt conveyors, crushers, stackers & reclaimers.','contacts':[{name:'Mohan Krishnan',role:'GM - E&M',phone:'+91-9876543006',email:'mohan@nlcindia.in'}],'documents':[{name:'RFP Document',type:'Technical',uploadDate:d(-2),status:'Uploaded'}],bidCosts:[{item:'Pre-bid Engineering',estimated:1800000,actual:0},{item:'Bid Bond Cost',estimated:250000,actual:0}],competitors:[{name:'L&T Ltd',estimatedBid:530000000,strengths:'EPC capabilities',weaknesses:'Premium pricing'},{name:'Tata Projects',estimatedBid:495000000,strengths:'Cost competitive',weaknesses:'Less mining experience'}],stageHistory:[{stage:'Identify',timestamp:'10-May-2026 09:00'},{stage:'Qualify',timestamp:'18-May-2026 11:30'},{stage:'Bid Prep',timestamp:'25-May-2026 14:00'}] }),
-    baseOpp(7, { projectName:'Mundra FGD Electrical Package', clientName:'Tata Power', value:340000000, sector:'Power', winProbability:20, dueDate:d(-30), bdOwner:'Priya Verma', stage:'Lost', scope:'FGD electrical package for 4x800MW units - lost to L&T.','contacts':[{name:'Rohan Desai',role:'Manager - Electrical',phone:'+91-9876543007',email:'rohan@tatapower.com'}],'documents':[{name:'Final Technical Proposal',type:'Technical',uploadDate:d(-60),status:'Uploaded'},{name:'Commercial Bid',type:'Commercial',uploadDate:d(-60),status:'Uploaded'}],bidCosts:[{item:'Bid Preparation',estimated:900000,actual:850000}],competitors:[{name:'L&T Ltd',estimatedBid:325000000,strengths:'Aggressive pricing',weaknesses:''}],stageHistory:[{stage:'Identify',timestamp:'05-Jan-2026 10:00'},{stage:'Qualify',timestamp:'20-Jan-2026 14:30'},{stage:'Bid Prep',timestamp:'05-Feb-2026 09:00'},{stage:'Submitted',timestamp:'25-Feb-2026 16:00'},{stage:'Negotiate',timestamp:'15-Mar-2026 11:00'},{stage:'Lost',timestamp:'30-Apr-2026 17:00'}] }),
-  ];
-}
-
 const SECTORS: Sector[] = ['Power', 'Mining', 'Industrial'];
 const STAGES: Stage[] = ['Identify', 'Qualify', 'Bid Prep', 'Submitted', 'Negotiate', 'Won', 'Lost'];
 const BD_OWNERS = ['Amit Sharma', 'Priya Verma', 'Rohit Joshi', 'Sneha Patel', 'Vikram Singh', 'Ananya Gupta'];
@@ -104,20 +79,15 @@ export default function SalesOpportunityPipeline() {
       .then(res => res.json())
       .then(json => {
         if (json.success) {
-          if (json.data && json.data.length > 0) {
-            setOpportunities(json.data);
-          } else {
-            setOpportunities(generateMockOpportunities());
-            toast.info('Showing sample data — API unavailable');
-          }
+          setOpportunities(json.data ?? []);
         } else {
-          setOpportunities(generateMockOpportunities());
-          toast.info('Showing sample data — API unavailable');
+          setOpportunities([]);
+          toast.error(json.error || 'Failed to load opportunities');
         }
       })
       .catch(() => {
-        setOpportunities(generateMockOpportunities());
-        toast.info('Showing sample data — API unavailable');
+        setOpportunities([]);
+        toast.error('Failed to load opportunities');
       })
       .finally(() => setLoading(false));
   }, []);

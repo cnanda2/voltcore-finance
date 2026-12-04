@@ -49,39 +49,6 @@ const CLIENT_IMPORT_FIELDS: ImportField[] = [
 ];
 const CLIENT_SAMPLE_ROW = { name: 'L&T Construction', sector: 'Power', strength: 'Large', website: 'www.lnt.com', industry: 'Infrastructure', notes: 'Key strategic client' };
 
-function generateMockClients(): Client[] {
-  return [
-    { id:1, name:'NTPC Limited', sector:'Power', strength:'Strong', website:'www.ntpc.co.in', industry:'Power Generation', notes:'Largest power utility in India. Key strategic account.',
-      contacts:[{ id:101, name:'Rajiv Mehta', role:'Chief Procurement Officer', phone:'+91-9876543101', email:'rajiv.mehta@ntpc.co.in', notes:'Decision maker for electrical packages.', strength:'Strong' }],
-      projects:[{ id:201, name:'Barh STPP Stage II Electrical Package', value:450000000, startDate:'2024-06-01', endDate:'2026-03-15', sector:'Power' }],
-      opportunities:[{ id:301, name:'NTPC Dadri FGD Electrical Works', stage:'Proposal', value:180000000, winProbability:60, expectedClose:'2026-08-30', bdOwner:'Amit Sharma' }] },
-    { id:2, name:'Coal India Limited', sector:'Mining', strength:'Strong', website:'www.coalindia.in', industry:'Mining', notes:'Largest coal producer. Multiple ongoing projects.',
-      contacts:[{ id:102, name:'Suresh Pandey', role:'GM - Projects', phone:'+91-9876543102', email:'suresh.pandey@coalindia.in', notes:'Oversees electrical contracts for mine development.', strength:'Strong' }],
-      projects:[{ id:202, name:'Jharia Mine Electrification', value:285000000, startDate:'2023-11-01', endDate:'2025-12-31', sector:'Mining' }],
-      opportunities:[{ id:302, name:'CIL Talcher Coal Handling Plant E&I', stage:'Qualification', value:320000000, winProbability:40, expectedClose:'2026-10-15', bdOwner:'Rohit Joshi' }] },
-    { id:3, name:'Hindalco Industries Ltd', sector:'Industrial', strength:'Medium', website:'www.hindalco.com', industry:'Aluminium & Copper', notes:'Part of Aditya Birla Group.',
-      contacts:[{ id:103, name:'Vikram Agarwal', role:'VP - Projects', phone:'+91-9876543103', email:'vikram.agarwal@hindalco.com', notes:'Key contact for smelter expansion projects.', strength:'Medium' }],
-      projects:[{ id:203, name:'Mahan Smelter Electrical BOP', value:620000000, startDate:'2024-01-15', endDate:'2026-06-30', sector:'Industrial' }],
-      opportunities:[{ id:303, name:'Hindalco Renukoot Rectifier Upgrade', stage:'Negotiation', value:95000000, winProbability:75, expectedClose:'2026-07-01', bdOwner:'Priya Verma' }] },
-    { id:4, name:'BALCO (Vedanta Group)', sector:'Power', strength:'Strong', website:'www.balcoindia.com', industry:'Power & Aluminium', notes:'Strategic partner for captive power projects.',
-      contacts:[{ id:104, name:'Anil Dubey', role:'Head - Electrical', phone:'+91-9876543104', email:'anil.dubey@balco.in', notes:'Directly oversees electrical contracts.', strength:'Strong' }],
-      projects:[{ id:204, name:'BALCO CPP 540 MW BOP', value:390000000, startDate:'2024-08-01', endDate:'2026-05-15', sector:'Power' }],
-      opportunities:[{ id:304, name:'BALCO CPP Phase II EPC', stage:'Proposal', value:520000000, winProbability:50, expectedClose:'2026-09-30', bdOwner:'Amit Sharma' }] },
-    { id:5, name:'JSW Steel Limited', sector:'Industrial', strength:'Medium', website:'www.jsw.in', industry:'Steel Manufacturing', notes:'Fast-growing steel major.',
-      contacts:[{ id:105, name:'Kiran Shetty', role:'DGM - Electrical', phone:'+91-9876543105', email:'kiran.shetty@jsw.in', notes:'Handles cable and electrical infrastructure contracts.', strength:'Medium' }],
-      projects:[{ id:205, name:'Vijayanagar Expansion Phase III - Cabling', value:175000000, startDate:'2025-03-01', endDate:'2026-08-31', sector:'Industrial' }],
-      opportunities:[{ id:305, name:'JSW Dolvi Blast Furnace E&I', stage:'Identification', value:410000000, winProbability:25, expectedClose:'2026-12-31', bdOwner:'Sneha Patel' }] },
-    { id:6, name:'Tata Power Company Ltd', sector:'Power', strength:'Weak', website:'www.tatapower.com', industry:'Power Generation & Distribution', notes:'New engagement, building relationship.',
-      contacts:[{ id:106, name:'Rohan Desai', role:'Manager - Electrical', phone:'+91-9876543106', email:'rohan.desai@tatapower.com', notes:'Initial contact, exploring opportunities.', strength:'Weak' }],
-      projects:[],
-      opportunities:[{ id:306, name:'Tata Power Mundra FGD Electrical', stage:'Qualification', value:340000000, winProbability:30, expectedClose:'2026-08-15', bdOwner:'Vikram Singh' }] },
-    { id:7, name:'NLC India Limited', sector:'Mining', strength:'Medium', website:'www.nlcindia.com', industry:'Lignite Mining & Power', notes:'Government enterprise, growing pipeline.',
-      contacts:[{ id:107, name:'Mohan Krishnan', role:'GM - E&M', phone:'+91-9876543107', email:'mohan.krishnan@nlcindia.in', notes:'Key decision maker for mining electricals.', strength:'Medium' }],
-      projects:[],
-      opportunities:[{ id:307, name:'Neyveli Lignite Handling System E&I', stage:'Bid Prep', value:510000000, winProbability:45, expectedClose:'2026-11-30', bdOwner:'Rohit Joshi' }] },
-  ];
-}
-
 const SECTOR_COLORS: Record<Sector, string> = { Power: '#00e676', Mining: '#f5a623', Industrial: '#ff6b6b' };
 const STRENGTH_COLORS: Record<Strength, string> = { Strong: '#00e676', Medium: '#f5a623', Weak: '#ff3d3d' };
 
@@ -120,19 +87,16 @@ export default function SalesClientAccounts() {
       if (!res.ok) throw new Error('Failed to fetch');
       const json = await res.json();
       if (json.success) {
-        if (json.data && json.data.length > 0) {
-          setClients(json.data);
-        } else {
-          setClients(generateMockClients());
-          toast.info('Showing sample data — API unavailable');
-        }
+        setClients(json.data ?? []);
       } else {
-        setClients(generateMockClients());
-        toast.info('Showing sample data — API unavailable');
+        setClients([]);
+        setFetchError(json.error || 'Failed to load clients');
+        toast.error(json.error || 'Failed to load clients');
       }
     } catch {
-      setClients(generateMockClients());
-      toast.info('Showing sample data — API unavailable');
+      setClients([]);
+      setFetchError('Failed to load clients');
+      toast.error('Failed to load clients');
     } finally {
       setLoading(false);
     }

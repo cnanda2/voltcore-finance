@@ -130,6 +130,18 @@ function parseExpenseClaim(ws: XLSX.WorkSheet): Record<string, unknown>[] {
 export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
+    // ?type=DayBook → only the latest import of that type, with its parsed rows
+    // (the Day Book / Sales Register / Sundry report screens read this).
+    const type = new URL(request.url).searchParams.get('type')
+    if (type) {
+      const latest = await pdb.finTallySync.findFirst({
+        where: { syncType: type, direction: 'Import' },
+        orderBy: { createdAt: 'desc' },
+      })
+      if (!latest) return NextResponse.json({ success: true, data: null })
+      const { rawJson, ...meta } = latest
+      return NextResponse.json({ success: true, data: { ...meta, records: rawJson ? JSON.parse(rawJson) : [] } })
+    }
     const syncs = await pdb.finTallySync.findMany({ orderBy: { createdAt: 'desc' }, take: 50 })
     return NextResponse.json({ success: true, data: syncs })
   } catch (error) {

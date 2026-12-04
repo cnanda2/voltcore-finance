@@ -56,28 +56,6 @@ const TENDER_IMPORT_FIELDS: ImportField[] = [
 ];
 const TENDER_SAMPLE_ROW = { tenderNo: 'TDR-2026-001', client: 'NTPC Ltd', project: 'Barh 500MW', sector: 'Power', rftIssueDate: '2026-01-01', submissionDeadline: '2026-02-15', estimatedValue: 45000000, estimator: 'Vikram Patel', status: 'Submitted', description: 'Annual maintenance contract' };
 
-function generateMockTenders(): Tender[] {
-  const baseDocs = (overrides: Partial<TenderDocument>[]): TenderDocument[] =>
-    ['Technical Bid', 'Commercial Bid', 'EMD / Bank Guarantee', 'Pre-Qualification Document'].map((name, i) => ({
-      name, status: overrides[i]?.status as TenderDocument['status'] || 'Pending',
-      uploadedDate: overrides[i]?.uploadedDate || '',
-    }));
-  const baseTeam = (names: string[]): BidTeamMember[] => [
-    { name: names[0] || '', role: 'Bid Manager', email: `${names[0]?.toLowerCase().replace(' ','.')}@voltcore.in`, assignedDate: '2026-05-01' },
-    { name: names[1] || '', role: 'Technical Lead', email: `${names[1]?.toLowerCase().replace(' ','.')}@voltcore.in`, assignedDate: '2026-05-01' },
-    { name: names[2] || '', role: 'Commercial Lead', email: `${names[2]?.toLowerCase().replace(' ','.')}@voltcore.in`, assignedDate: '2026-05-02' },
-  ];
-  return [
-    { id:1, tenderNo:'T-2026-001', client:'NTPC Limited', project:'Barh Super Thermal Power Project 3x660MW', sector:'Power', rftIssueDate:'2026-04-01', submissionDeadline:'2026-06-15', estimatedValue:450000000, estimator:'Amit Sharma', status:'Bid Prep', description:'Design, supply & installation of 500kV switchyard package.', documents:baseDocs([{status:'Submitted'},{status:'Submitted'}] as any), bidTeam:baseTeam(['Amit Sharma','Ravi Kumar','Priya Singh']), evaluation:{ technicalScore:0, commercialScore:0, totalScore:0, evaluatorNotes:'' } },
-    { id:2, tenderNo:'T-2026-002', client:'Coal India Ltd', project:'Jharia Mine Development & Infrastructure', sector:'Mining', rftIssueDate:'2026-03-15', submissionDeadline:'2026-05-30', estimatedValue:285000000, estimator:'Rohit Joshi', status:'Submitted', description:'Electrical infrastructure for underground mine expansion.', documents:baseDocs([{status:'Submitted'},{status:'Submitted'},{status:'Submitted'}] as any), bidTeam:baseTeam(['Rohit Joshi','Sneha Patel','Vikram Singh']), evaluation:{ technicalScore:82, commercialScore:76, totalScore:79, evaluatorNotes:'Strong technical proposal, commercial needs negotiation.' } },
-    { id:3, tenderNo:'T-2026-003', client:'Hindalco Industries', project:'Mahan Aluminium Smelter Expansion', sector:'Industrial', rftIssueDate:'2026-05-01', submissionDeadline:'2026-07-20', estimatedValue:620000000, estimator:'Priya Verma', status:'Qualify', description:'Complete electrical balance of plant for smelter expansion.', documents:baseDocs([]), bidTeam:baseTeam(['Priya Verma','Ananya Gupta','Sandeep Rao']), evaluation:{ technicalScore:0, commercialScore:0, totalScore:0, evaluatorNotes:'' } },
-    { id:4, tenderNo:'T-2026-004', client:'BALCO (Vedanta)', project:'CPP 540 MW Balance of Plant', sector:'Power', rftIssueDate:'2026-02-10', submissionDeadline:'2026-04-25', estimatedValue:390000000, estimator:'Amit Sharma', status:'Won', description:'BOP electrical works for captive power plant.', documents:baseDocs([{status:'Submitted'},{status:'Submitted'},{status:'Submitted'},{status:'Submitted'}] as any), bidTeam:baseTeam(['Amit Sharma','Ravi Kumar','Vikram Singh']), evaluation:{ technicalScore:88, commercialScore:84, totalScore:86, evaluatorNotes:'Best overall bid, awarded on 2026-05-02.' } },
-    { id:5, tenderNo:'T-2026-005', client:'JSW Steel Ltd', project:'Vijayanagar Steel Plant Expansion Phase III', sector:'Industrial', rftIssueDate:'2026-04-20', submissionDeadline:'2026-06-10', estimatedValue:175000000, estimator:'Sneha Patel', status:'Identify', description:'HT/LT cable laying and termination works.', documents:baseDocs([]), bidTeam:baseTeam(['Sneha Patel','Rohit Joshi','Priya Verma']), evaluation:{ technicalScore:0, commercialScore:0, totalScore:0, evaluatorNotes:'' } },
-    { id:6, tenderNo:'T-2026-006', client:'NLC India Ltd', project:'Neyveli Lignite Mine Expansion', sector:'Mining', rftIssueDate:'2026-05-10', submissionDeadline:'2026-08-05', estimatedValue:510000000, estimator:'Vikram Singh', status:'Bid Prep', description:'Electrical & instrumentation for lignite handling system.', documents:baseDocs([{status:'Submitted'}] as any), bidTeam:baseTeam(['Vikram Singh','Amit Sharma','Sneha Patel']), evaluation:{ technicalScore:0, commercialScore:0, totalScore:0, evaluatorNotes:'' } },
-    { id:7, tenderNo:'T-2026-007', client:'Tata Power', project:'Mundra Ultra Mega Power Plant FGD Retrofit', sector:'Power', rftIssueDate:'2026-01-05', submissionDeadline:'2026-03-20', estimatedValue:340000000, estimator:'Priya Verma', status:'Lost', description:'FGD electrical package for 4x800MW units.', documents:baseDocs([{status:'Submitted'},{status:'Submitted'},{status:'Submitted'}] as any), bidTeam:baseTeam(['Priya Verma','Rohit Joshi','Ananya Gupta']), evaluation:{ technicalScore:75, commercialScore:70, totalScore:72.5, evaluatorNotes:'Competitive but lost on price to L&T.' } },
-  ];
-}
-
 const SECTORS: Tender['sector'][] = ['Power', 'Mining', 'Industrial'];
 const STATUSES: Tender['status'][] = ['Identify', 'Qualify', 'Bid Prep', 'Submitted', 'Won', 'Lost'];
 const SECTOR_COLORS: Record<Tender['sector'], string> = { Power: '#00e676', Mining: '#f5a623', Industrial: '#ff6b6b' };
@@ -155,21 +133,16 @@ export default function SalesTenderRegister() {
       .then(res => readJsonSafe(res))
       .then(json => {
         if (json.success) {
-          if (json.data && json.data.length > 0) {
-            setRecords(json.data);
-          } else {
-            setRecords(generateMockTenders());
-            toast.info('Showing sample data — API unavailable');
-          }
+          setRecords(json.data ?? []);
         } else {
-          setRecords(generateMockTenders());
-          toast.info('Showing sample data — API unavailable');
+          setRecords([]);
+          toast.error(json.error || 'Failed to load tenders');
         }
         setLoading(false);
       })
       .catch(() => {
-        setRecords(generateMockTenders());
-        toast.info('Showing sample data — API unavailable');
+        setRecords([]);
+        toast.error('Failed to load tenders');
         setLoading(false);
       });
   }, []);

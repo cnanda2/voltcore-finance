@@ -14,6 +14,7 @@ import {
 import { ExportButton, type ExportColumn } from './_import-export';
 import VoucherDialog from './_accounting-voucher';
 import { PRIMARY_GROUPS, TALLY_SUBGROUPS, primaryOf, isPrimary, tallyHeadOf, type PrimaryGroup } from '@/lib/tally-groups';
+import { fetchAccountGroups } from '@/lib/account-groups-client';
 
 /* ────────────────────────── Types ────────────────────────── */
 
@@ -170,7 +171,11 @@ export default function Ledger() {
   const fetchView = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch(`/api/ledger/view?from=${from}&to=${to}`, { cache: 'no-store' });
+      // Custom groups must be registered before the tree below is derived.
+      const [res] = await Promise.all([
+        fetch(`/api/ledger/view?from=${from}&to=${to}`, { cache: 'no-store' }),
+        fetchAccountGroups().catch(() => null),
+      ]);
       const json = await res.json();
       if (json.success) setView(json.data);
       else toast.error(json.error || 'Failed to load ledger');

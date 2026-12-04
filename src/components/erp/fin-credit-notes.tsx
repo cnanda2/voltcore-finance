@@ -105,16 +105,6 @@ const selectCls = inputCls + " appearance-none cursor-pointer";
 function fmt(n: number) { return '₹' + (n ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 }); }
 function fmtCr(n: number) { return '₹' + (n / 10000000).toFixed(2) + ' Cr'; }
 
-function generateMockCreditNotes(): CreditNote[] {
-  return [
-    { id: 1, creditNoteNo: 'CN/2024-25/001', invoiceId: 1, siteId: 1, date: '2024-12-20T00:00:00', invoiceValue: 2500000, gstValue: 450000, totalInvoiceValue: 2950000, amount: 150000, afterTdsBalance: 135000, receivedAmount: 135000, debitAmount: 0, holdAmount: 15000, status: 'Received', reason: 'Rate revision adjustment', client: 'NTPC Ltd', area: 'Block A', monthWork: 'Nov 2024', invoice: { invoiceNo: 'INV/2024-25/001' }, site: { name: 'NTPC Rihand Dam Project' } },
-    { id: 2, creditNoteNo: 'CN/2024-25/002', invoiceId: 2, siteId: 2, date: '2025-01-15T00:00:00', invoiceValue: 1800000, gstValue: 324000, totalInvoiceValue: 2124000, amount: 85000, afterTdsBalance: 76500, receivedAmount: 0, debitAmount: 0, holdAmount: 8500, status: 'Issued', reason: 'Material shortage credit', client: 'BALCO', area: 'Main Plant', monthWork: 'Dec 2024', invoice: { invoiceNo: 'INV/2024-25/002' }, site: { name: 'BALCO Aluminium Smelter' } },
-    { id: 3, creditNoteNo: 'CN/2024-25/003', invoiceId: 3, siteId: 3, date: '2025-02-10T00:00:00', invoiceValue: 3200000, gstValue: 576000, totalInvoiceValue: 3776000, amount: 220000, afterTdsBalance: 198000, receivedAmount: 198000, debitAmount: 0, holdAmount: 22000, status: 'Received', reason: 'Quality deduction on coal handling', client: 'Coal India Ltd', area: 'Stockyard', monthWork: 'Jan 2025', invoice: { invoiceNo: 'INV/2024-25/003' }, site: { name: 'Coal India Eastern Coalfield' } },
-    { id: 4, creditNoteNo: 'CN/2024-25/004', invoiceId: 4, siteId: 4, date: '2025-03-05T00:00:00', invoiceValue: 4500000, gstValue: 810000, totalInvoiceValue: 5310000, amount: 350000, afterTdsBalance: 315000, receivedAmount: 0, debitAmount: 50000, holdAmount: 35000, status: 'Issued', reason: 'Delayed penalty — 15 days', client: 'Vedanta Ltd', area: 'Potline Area', monthWork: 'Feb 2025', invoice: { invoiceNo: 'INV/2024-25/004' }, site: { name: 'Vedanta Jharsuguda Smelter' } },
-    { id: 5, creditNoteNo: 'CN/2024-25/005', invoiceId: 5, siteId: 5, date: '2025-04-20T00:00:00', invoiceValue: 1250000, gstValue: 225000, totalInvoiceValue: 1475000, amount: 60000, afterTdsBalance: 54000, receivedAmount: 54000, debitAmount: 0, holdAmount: 6000, status: 'Received', reason: 'Testing charge adjustment', client: 'Hindalco Industries', area: 'Substation', monthWork: 'Mar 2025', invoice: { invoiceNo: 'INV/2024-25/005' }, site: { name: 'Hindalco Mahan Aluminium' } },
-  ];
-}
-
 export default function FinCreditNotes() {
   const [records, setRecords] = useState<CreditNote[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
@@ -155,9 +145,9 @@ export default function FinCreditNotes() {
     try {
       const r = await fetch('/api/fin/credit-notes');
       const rj = await r.json();
-      if (rj.success && rj.data?.length) { setRecords(rj.data); }
-      else { setRecords(generateMockCreditNotes()); toast.info('Sample data — no server records found'); }
-    } catch { setRecords(generateMockCreditNotes()); toast.info('Sample data — API unavailable'); }
+      if (rj.success) { setRecords(rj.data ?? []); }
+      else { setRecords([]); toast.error(rj.error || 'Failed to load credit notes'); }
+    } catch { setRecords([]); toast.error('Failed to load credit notes'); }
     try {
       const r = await fetch('/api/fin/sites');
       const rj = await r.json();

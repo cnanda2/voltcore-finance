@@ -66,45 +66,6 @@ interface AccountData extends BankAccount {
 const fmtINR = (n: number) => '₹' + (n ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
 const fmtDate = (d: string) => d?.split('T')[0] || '—';
 
-function generateMockReconciliationData(): AccountData[] {
-  return [
-    {
-      id: 1, accountName: 'Operating Account', bankName: 'State Bank of India', branch: 'Nehru Place Branch',
-      accountNo: '38201234567', ifsc: 'SBIN0001234', type: 'Current', balance: 12500000,
-      currency: 'INR', status: 'Active',
-      unreconciled: [
-        { id: 101, bankAccountId: 1, date: '2025-05-28T00:00:00', type: 'Debit', amount: -1200000, balance: 11300000, reference: 'UTR/NEFT/250528/001', party: 'Tata Projects Ltd', description: 'Payment for May billing', category: 'Vendor Payment', status: 'Unreconciled', reconciled: false },
-        { id: 102, bankAccountId: 1, date: '2025-05-27T00:00:00', type: 'Credit', amount: 3500000, balance: 14800000, reference: 'CHQ/987654', party: 'NTPC Ltd', description: 'Client payment — Invoice INV/2024-25/003', category: 'Receipt', status: 'Unreconciled', reconciled: false },
-        { id: 103, bankAccountId: 1, date: '2025-05-25T00:00:00', type: 'Debit', amount: -450000, balance: 11300000, reference: 'IMPS/250525/003', party: 'HDFC Insurance', description: 'Annual insurance premium', category: 'Insurance', status: 'Unreconciled', reconciled: false },
-        { id: 104, bankAccountId: 1, date: '2025-05-22T00:00:00', type: 'Debit', amount: -85000, balance: 11750000, reference: 'NEFT/250522/004', party: 'BSNL', description: 'Telephone & internet charges', category: 'Utilities', status: 'Unreconciled', reconciled: false },
-      ],
-      reconciled: [
-        { id: 201, bankAccountId: 1, date: '2025-05-20T00:00:00', type: 'Debit', amount: -800000, balance: 12550000, reference: 'UTR/RTGS/250520/005', party: 'BHEL', description: 'Partial payment — turbine spares', category: 'Vendor Payment', status: 'Reconciled', reconciled: true },
-        { id: 202, bankAccountId: 1, date: '2025-05-18T00:00:00', type: 'Credit', amount: 1800000, balance: 13350000, reference: 'CHQ/987655', party: 'BALCO', description: 'Payment receipt', category: 'Receipt', status: 'Reconciled', reconciled: true },
-      ],
-    },
-    {
-      id: 2, accountName: 'Project Account — NTPC', bankName: 'HDFC Bank', branch: 'Connaught Place Branch',
-      accountNo: '50109876543', ifsc: 'HDFC0005678', type: 'Current', balance: 8750000,
-      currency: 'INR', status: 'Active',
-      unreconciled: [
-        { id: 105, bankAccountId: 2, date: '2025-05-26T00:00:00', type: 'Debit', amount: -2200000, balance: 6550000, reference: 'NEFT/250526/006', party: 'Larsen & Toubro Ltd', description: 'Progress payment — structural works', category: 'Vendor Payment', status: 'Unreconciled', reconciled: false },
-        { id: 106, bankAccountId: 2, date: '2025-05-24T00:00:00', type: 'Credit', amount: 4200000, balance: 10750000, reference: 'RTGS/250524/007', party: 'NTPC Ltd', description: 'Milestone payment received', category: 'Receipt', status: 'Unreconciled', reconciled: false },
-      ],
-      reconciled: [
-        { id: 203, bankAccountId: 2, date: '2025-05-15T00:00:00', type: 'Debit', amount: -1500000, balance: 8050000, reference: 'CHQ/004567', party: 'Adani Defence Systems', description: 'Security system payment', category: 'Vendor Payment', status: 'Reconciled', reconciled: true },
-      ],
-    },
-    {
-      id: 3, accountName: 'Fixed Deposit', bankName: 'Punjab National Bank', branch: 'Karol Bagh Branch',
-      accountNo: 'FD-2024-78901', ifsc: 'PUNB0007890', type: 'FD', balance: 5000000,
-      currency: 'INR', status: 'Active',
-      unreconciled: [],
-      reconciled: [],
-    },
-  ];
-}
-
 export default function FinBankReconciliation() {
   const [accounts, setAccounts] = useState<AccountData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -120,9 +81,9 @@ export default function FinBankReconciliation() {
       setLoading(true);
       const r = await fetch(`/api/fin/bank-reconciliation?includeReconciled=${includeReconciled}`);
       const j = await r.json();
-      if (j.success && j.data?.length) { setAccounts(j.data); }
-      else { setAccounts(generateMockReconciliationData()); toast.info('Sample data — no server records found'); }
-    } catch { setAccounts(generateMockReconciliationData()); toast.info('Sample data — API unavailable'); } finally { setLoading(false); }
+      if (j.success && Array.isArray(j.data)) { setAccounts(j.data); }
+      else { setAccounts([]); toast.error('Failed to load bank reconciliation data'); }
+    } catch { setAccounts([]); toast.error('Failed to load bank reconciliation data — API unavailable'); } finally { setLoading(false); }
   }, []);
 
   useEffect(() => { fetch_(); }, [fetch_]);

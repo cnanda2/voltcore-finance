@@ -72,37 +72,6 @@ function fmtCr(n: number) {
   return '₹' + (n ?? 0).toLocaleString('en-IN');
 }
 
-function generateMockPaymentData() {
-  const payables: Payable[] = [
-    { id: 1, billNo: 'BHEL/INV/001', vendor: 'Bharat Heavy Electricals Ltd', vendorCode: 'BHEL', description: 'Turbine spare parts supply', totalAmount: 1850000, dueDate: '2025-06-15T00:00:00', status: 'Overdue' },
-    { id: 2, billNo: 'TPL/INV/101', vendor: 'Tata Projects Ltd', vendorCode: 'TPL', description: 'Civil construction — Phase 2', totalAmount: 2400000, dueDate: '2025-07-20T00:00:00', status: 'Pending' },
-    { id: 3, billNo: 'LT/INV/201', vendor: 'Larsen & Toubro Ltd', vendorCode: 'L&T', description: 'Structural steel erection', totalAmount: 3200000, dueDate: '2025-08-01T00:00:00', status: 'Pending' },
-    { id: 4, billNo: 'ADL/INV/031', vendor: 'Adani Defence Systems', vendorCode: 'ADS', description: 'Security system installation', totalAmount: 950000, dueDate: '2025-06-30T00:00:00', status: 'Partially Paid' },
-    { id: 5, billNo: 'RI/INV/055', vendor: 'Reliance Infrastructure', vendorCode: 'RI', description: 'Electrical substation works', totalAmount: 1600000, dueDate: '2025-07-10T00:00:00', status: 'Pending' },
-  ];
-  const bankAccounts: BankAccount[] = [
-    { id: 1, accountName: 'Operating Account', bankName: 'State Bank of India', accountNo: '38201234567', type: 'Current', balance: 12500000, status: 'Active' },
-    { id: 2, accountName: 'Project Account — NTPC', bankName: 'HDFC Bank', accountNo: '50109876543', type: 'Current', balance: 8750000, status: 'Active' },
-    { id: 3, accountName: 'Fixed Deposit', bankName: 'Punjab National Bank', accountNo: 'FD-2024-78901', type: 'FD', balance: 5000000, status: 'Active' },
-  ];
-  const recentPayments: Payment[] = [
-    { id: 1, date: '2025-05-28T00:00:00', amount: 1200000, party: 'Tata Projects Ltd', reference: 'UTR/NEFT/250528/001', description: 'Payment for May billing', balance: 11300000, bankAccount: { accountName: 'Operating Account', bankName: 'State Bank of India' }, siteCode: 'SIT-001', jobCode: 'JOB-2026-001', poNo: 'PO-1001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma' },
-    { id: 2, date: '2025-05-15T00:00:00', amount: 800000, party: 'Bharat Heavy Electricals Ltd', reference: 'UTR/RTGS/250515/002', description: 'Partial payment — BHEL invoice', balance: 12500000, bankAccount: { accountName: 'Project Account — NTPC', bankName: 'HDFC Bank' }, siteCode: 'SIT-001', jobCode: 'JOB-2026-002', poNo: 'PO-1002', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'A. Verma' },
-    { id: 3, date: '2025-04-30T00:00:00', amount: 2500000, party: 'Larsen & Toubro Ltd', reference: 'CHQ/009876', description: 'April progress payment', balance: 13300000, bankAccount: { accountName: 'Operating Account', bankName: 'State Bank of India' }, siteCode: 'SIT-002', jobCode: 'JOB-2026-003', poNo: 'PO-1003', costCenter: 'CC-SIT-002', department: 'Projects', projectManager: 'S. Rao' },
-  ];
-  return {
-    payables,
-    bankAccounts,
-    recentPayments,
-    summary: {
-      totalOutstanding: payables.reduce((s, p) => s + p.totalAmount, 0),
-      totalBankBalance: bankAccounts.reduce((s, a) => s + a.balance, 0),
-      paidThisMonth: recentPayments.reduce((s, p) => s + p.amount, 0),
-      payableCount: payables.length,
-    },
-  };
-}
-
 export default function FinPayments() {
   const [payables, setPayables] = useState<Payable[]>([]);
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
@@ -139,26 +108,18 @@ export default function FinPayments() {
       setLoading(true);
       const res = await fetch('/api/fin/payments');
       const j = await res.json();
-      if (j.success && j.data?.payables?.length) {
-        setPayables(j.data.payables);
-        setAccounts(j.data.bankAccounts);
-        setRecent(j.data.recentPayments);
-        setSummary(j.data.summary);
+      if (j.success && j.data) {
+        setPayables(j.data.payables ?? []);
+        setAccounts(j.data.bankAccounts ?? []);
+        setRecent(j.data.recentPayments ?? []);
+        if (j.data.summary) setSummary(j.data.summary);
       } else {
-        const mock = generateMockPaymentData();
-        setPayables(mock.payables);
-        setAccounts(mock.bankAccounts);
-        setRecent(mock.recentPayments);
-        setSummary(mock.summary);
-        toast.info('Sample data — no server records found');
+        setPayables([]); setAccounts([]); setRecent([]);
+        toast.error(j.error || 'Failed to load payments');
       }
     } catch {
-      const mock = generateMockPaymentData();
-      setPayables(mock.payables);
-      setAccounts(mock.bankAccounts);
-      setRecent(mock.recentPayments);
-      setSummary(mock.summary);
-      toast.info('Sample data — API unavailable');
+      setPayables([]); setAccounts([]); setRecent([]);
+      toast.error('Failed to load payments');
     } finally { setLoading(false); }
   }, []);
   useEffect(() => { fetch_(); }, [fetch_]);

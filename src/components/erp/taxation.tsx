@@ -55,18 +55,6 @@ const TAX_IMPORT_FIELDS: ImportField[] = [
 ];
 const TAX_SAMPLE_ROW = { taxType: 'GST', period: '2026-01', siteCode: 'SITE-001', jobCode: 'JOB-2026-001', poNo: 'PO-2026-001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma', amount: 774000, dueDate: '2026-02-20', paidDate: '', paymentRef: 'PMT-001', status: 'Pending', remarks: 'Monthly GST payment' };
 
-function generateMockTaxation(): TaxRecord[] {
-  return [
-    { id: 1, taxType: 'GST', period: 'Nov 2024', amount: 1850000, dueDate: '2024-12-20T00:00:00', paidDate: '2024-12-18T00:00:00', paymentRef: 'GST-CHQ-001', status: 'Paid', remarks: 'Monthly GST return filed', siteCode: 'SITE-001', jobCode: 'JOB-2026-001', poNo: 'PO-2026-001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma' },
-    { id: 2, taxType: 'GST', period: 'Dec 2024', amount: 2100000, dueDate: '2025-01-20T00:00:00', paidDate: null, paymentRef: null, status: 'Pending', remarks: '', siteCode: 'SITE-002', jobCode: 'JOB-2026-002', poNo: 'PO-2026-002', costCenter: 'CC-SIT-002', department: 'Projects', projectManager: 'A. Verma' },
-    { id: 3, taxType: 'TDS', period: 'Q3 FY24-25', amount: 950000, dueDate: '2025-01-15T00:00:00', paidDate: '2025-01-14T00:00:00', paymentRef: 'TDS-NEFT-003', status: 'Paid', remarks: 'TDS on contractor payments', siteCode: 'SITE-003', jobCode: 'JOB-2026-003', poNo: 'PO-2026-003', costCenter: 'CC-PROJ-001', department: 'Operations', projectManager: 'P. Iyer' },
-    { id: 4, taxType: 'PF', period: 'Dec 2024', amount: 420000, dueDate: '2025-01-15T00:00:00', paidDate: '2025-01-12T00:00:00', paymentRef: 'PF-004', status: 'Paid', remarks: 'Employee PF contribution', siteCode: 'SITE-003', jobCode: 'JOB-2026-003', poNo: 'PO-2026-003', costCenter: 'CC-HO-001', department: 'Finance', projectManager: 'P. Iyer' },
-    { id: 5, taxType: 'ESI', period: 'Dec 2024', amount: 180000, dueDate: '2025-01-15T00:00:00', paidDate: null, paymentRef: null, status: 'Overdue', remarks: 'ESI contribution pending', siteCode: 'SITE-004', jobCode: 'JOB-2026-004', poNo: 'PO-2026-004', costCenter: 'CC-PROJ-002', department: 'Projects', projectManager: 'S. Rao' },
-    { id: 6, taxType: 'Professional Tax', period: 'FY 2024-25', amount: 250000, dueDate: '2025-03-31T00:00:00', paidDate: null, paymentRef: null, status: 'Filed', remarks: 'Annual professional tax', siteCode: 'SITE-003', jobCode: 'JOB-2026-003', poNo: 'PO-2026-003', costCenter: 'CC-HO-001', department: 'Finance', projectManager: 'P. Iyer' },
-    { id: 7, taxType: 'Advance Tax', period: 'Q3 FY24-25', amount: 3500000, dueDate: '2024-12-15T00:00:00', paidDate: '2024-12-14T00:00:00', paymentRef: 'ADV-TAX-007', status: 'Paid', remarks: 'Advance tax installment', siteCode: 'SITE-005', jobCode: 'JOB-2026-005', poNo: 'PO-2026-005', costCenter: 'CC-PROJ-001', department: 'Site Execution', projectManager: 'M. Khan' },
-  ];
-}
-
 const fmtINR = (n: number) => '₹' + (n ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
 
 type RegisterType = 'gst-sales' | 'gst-purchase' | 'gstr3b' | 'gstr1' | 'tds-register' | 'tds-payable' | 'form-26q';
@@ -367,9 +355,9 @@ export default function Taxation() {
       setLoading(true);
       const res = await fetch('/api/taxation');
       const json = await res.json();
-      if (json.success && json.data?.length) { setRecords(json.data); }
-      else { setRecords(generateMockTaxation()); toast.info('Sample data — no server records found'); }
-    } catch { setRecords(generateMockTaxation()); toast.info('Sample data — API unavailable'); }
+      if (json.success && Array.isArray(json.data)) { setRecords(json.data); }
+      else { setRecords([]); toast.error('Failed to load tax records'); }
+    } catch { setRecords([]); toast.error('Failed to load tax records — API unavailable'); }
     finally { setLoading(false); }
   }, []);
 

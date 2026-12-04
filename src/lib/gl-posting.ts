@@ -20,7 +20,7 @@ export interface PostJournalLine {
 
 export interface PostJournalEntryOptions {
   prefix: string; // e.g. 'JE-AP', 'JE-AR', 'JE-PAY'
-  voucherType: 'Journal' | 'Payment' | 'Receipt' | 'Contra' | 'Sales';
+  voucherType: 'Journal' | 'Payment' | 'Receipt' | 'Contra' | 'Sales' | 'Debit Note';
   entryDate: Date;
   description: string;
   reference?: string | null;
@@ -33,11 +33,11 @@ export interface PostJournalEntryOptions {
   lines: PostJournalLine[];
 }
 
-export async function postJournalEntry(pdb: any, opts: PostJournalEntryOptions): Promise<void> {
+export async function postJournalEntry(pdb: any, opts: PostJournalEntryOptions): Promise<{ id: number; entryNo: string } | undefined> {
   if (!opts.siteId) throw new Error('GL entries require a site'); // GL entries require a site — nothing to post without one
     const totalDebit = opts.lines.reduce((s, l) => s + (l.debit || 0), 0);
     const totalCredit = opts.lines.reduce((s, l) => s + (l.credit || 0), 0);
-    if (totalDebit <= 0 && totalCredit <= 0) return;
+    if (totalDebit <= 0 && totalCredit <= 0) return undefined;
 
     const resolvedLines: { accountId: number; description: string | null; debit: number; credit: number; costCenter: string | null; jobCode: string | null; siteCode: string | null; department: string | null; projectManager: string | null }[] = [];
     for (const line of opts.lines) {
@@ -68,7 +68,8 @@ export async function postJournalEntry(pdb: any, opts: PostJournalEntryOptions):
     for (let attempt = 0; attempt < 3; attempt++) {
       const entryNo = await nextPrefixedCode(pdb, 'finJournalEntry', 'entryNo', `${opts.prefix}/${year}/`, 4);
       try {
-        await pdb.finJournalEntry.create({
+        return await pdb.finJournalEntry.create({
+          select: { id: true, entryNo: true },
           data: {
             entryNo,
             entryDate: opts.entryDate,
@@ -88,7 +89,6 @@ export async function postJournalEntry(pdb: any, opts: PostJournalEntryOptions):
             lines: { create: resolvedLines },
           },
         });
-        return;
       } catch (err: any) {
         lastError = err;
         if (err?.code !== 'P2002') break; // only retry on the entryNo unique-constraint race

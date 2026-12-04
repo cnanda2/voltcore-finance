@@ -94,7 +94,11 @@ export default function SalesQuotations() {
   const addLine = () => { setLines([...lines, { ...EMPTY_LINE }]); };
   const removeLine = (i: number) => { if (lines.length <= 1) return; const u = lines.filter((_, idx) => idx !== i); setLines(u); setItemSearch(p => { const n = { ...p }; delete n[i]; return Object.fromEntries(Object.entries(n).map(([k, v], idx) => [idx, v])); }); };
 
-  const totals = lines.reduce((acc, l) => ({ subtotal: acc.subtotal + l.amount, taxAmount: 0, totalAmount: acc.totalAmount + l.amount }), { subtotal: 0, taxAmount: 0, totalAmount: 0 });
+  const totals = (() => {
+    const subtotal = lines.reduce((s, l) => s + l.amount, 0);
+    const taxAmount = Math.round(subtotal * 0.18 * 100) / 100;
+    return { subtotal, taxAmount, totalAmount: subtotal + taxAmount };
+  })();
 
   const generateQuotationNo = () => {
     const year = new Date().getFullYear();
@@ -125,7 +129,7 @@ export default function SalesQuotations() {
       const method = editTarget ? 'PUT' : 'POST';
       const body: Record<string, unknown> = {
         ...form, quotationDate: form.quotationDate, validUntil: form.validUntil || null,
-        subtotal: totals.subtotal, taxAmount: 0, totalAmount: totals.totalAmount, status,
+        subtotal: totals.subtotal, taxAmount: totals.taxAmount, totalAmount: totals.totalAmount, status,
         items: lines.map(l => ({ itemId: l.itemId, qty: l.qty, rate: l.rate, amount: l.amount })),
       };
       if (editTarget) body.id = editTarget.id;

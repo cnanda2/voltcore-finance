@@ -231,15 +231,7 @@ export default function FinancialReports() {
   // Cash Flow Trend (simulated monthly from journal entries)
   const cashFlowData = (() => {
     const months = ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar'];
-    if (journalData.length === 0) {
-      // Generate sample data based on budget
-      const base = budgetActual > 0 ? budgetActual / 12 : 500000;
-      return months.map((m, i) => ({
-        name: m,
-        Inflow: Math.round(base * (0.8 + Math.random() * 0.5)),
-        Outflow: Math.round(base * (0.6 + Math.random() * 0.4)),
-      }));
-    }
+    if (journalData.length === 0) return [];
     // Group journal entries by month
     const monthlyDebit: Record<string, number> = {};
     const monthlyCredit: Record<string, number> = {};
@@ -278,14 +270,7 @@ export default function FinancialReports() {
 
   // AR/AP Aging Pie
   const arAgingData = (() => {
-    if (arPending.length === 0 && apPending.length === 0) {
-      return [
-        { name: 'Current (0-30d)', value: 35, color: '#00e676' },
-        { name: '31-60 days', value: 25, color: '#00d4ff' },
-        { name: '61-90 days', value: 20, color: '#f5a623' },
-        { name: '90+ days', value: 20, color: '#ff3d3d' },
-      ];
-    }
+    if (arPending.length === 0 && apPending.length === 0) return [];
     const now = new Date();
     const buckets = [
       { name: 'Current (0-30d)', min: 0, max: 30, value: 0, color: '#00e676' },
@@ -496,7 +481,7 @@ export default function FinancialReports() {
                   </div>
                 ) : (
                   <div className="w-[200px] h-[200px] shrink-0 flex items-center justify-center">
-                    <NoData message="No aging data" />
+                    <NoData message="No outstanding items" />
                   </div>
                 )}
                 <div className="flex-1 space-y-2">

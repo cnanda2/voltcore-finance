@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, Send, CheckCircle2, AlertCircle, Database, Clock, Shield, FileSpreadsheet, Scale, Plug, Play, History, Download } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCurrentUserEmail } from '@/lib/current-user';
+import { notifyFinanceDataChanged } from '@/store/erp-store';
 
 interface SyncRecord {
   id: number; syncType: string; fileName: string; totalRows: number; createdRows: number; errorRows: number;
@@ -65,7 +66,7 @@ export default function TallySync() {
       const j = await res.json();
       if (j.success) {
         toast.success(dryRun ? `DryRun: ${j.data.partiesSent||j.data.parties||0} parties, ${j.data.vouchersSent||j.data.vouchers||0} vouchers` : `Pushed: Created ${j.data.summary?.created||0} Altered ${j.data.summary?.altered||0}`);
-        if (!dryRun) fetchAll();
+        if (!dryRun) { fetchAll(); notifyFinanceDataChanged(); }
       } else toast.error(j.error || 'Export failed');
     } catch { toast.error('Network error'); } finally { setPushing(false); }
   };
