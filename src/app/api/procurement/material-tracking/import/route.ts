@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
+  const denied = denyWithoutModule(request, 'procurement-material-tracking')
+  if (denied) return denied
   try {
     const pdb = getDbForRequest(request)
     const body = await request.json()

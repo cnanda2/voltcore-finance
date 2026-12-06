@@ -184,12 +184,11 @@ export default function GstReturns({ initialTab = 'summary' }: { initialTab?: 's
 function FilingForm({ row, period, onClose, onSaved }: { row: ReturnRow; period: string; onClose: () => void; onSaved: () => void }) {
   const [arn, setArn] = useState('');
   const [filedDate, setFiledDate] = useState(todayISO());
-  const [lockBooks, setLockBooks] = useState(row.returnType === 'GSTR-3B');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const save = async () => {
     setSaving(true);
-    const j = await finApi('/api/fin/gst/returns', 'PUT', { returnType: row.returnType, period, status: 'Filed', arn, filedDate, lockBooks, notes });
+    const j = await finApi('/api/fin/gst/returns', 'PUT', { returnType: row.returnType, period, status: 'Filed', arn, filedDate, notes });
     setSaving(false);
     if (j.success) { toast.success(`${row.returnType} for ${period} recorded as filed`); onSaved(); } else toast.error(j.error || 'Save failed');
   };
@@ -202,10 +201,6 @@ function FilingForm({ row, period, onClose, onSaved }: { row: ReturnRow; period:
         <div><label className={labelCls}>Filed on</label><input type="date" className={inputCls} value={filedDate} max={todayISO()} onChange={e => setFiledDate(e.target.value)} /></div>
       </div>
       <div><label className={labelCls}>Notes</label><input className={inputCls} value={notes} onChange={e => setNotes(e.target.value)} placeholder="Optional" /></div>
-      <label className="flex items-start gap-2 text-[11px] text-[#e2e8f0]">
-        <input type="checkbox" className="accent-[#f5a623] mt-0.5" checked={lockBooks} onChange={e => setLockBooks(e.target.checked)} />
-        <span>Lock the books up to the end of {period} so the filed figures can't change <span className="text-[#5a6878]">(needs approver rights; only moves the lock date forward)</span></span>
-      </label>
     </Modal>
   );
 }

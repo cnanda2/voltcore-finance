@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { normalizeItems } from '@/lib/expense-items'
 import { assertPermission, getPermittedSiteScope } from '@/lib/fin-rbac'
 import { nextSeriesCode, withCodeRetry, isBlank } from '@/lib/auto-number'
 
@@ -7,28 +8,6 @@ export const dynamic = 'force-dynamic'
 
 function actorFor(request: NextRequest) {
   return request.cookies.get('erp_user_email')?.value || request.headers.get('x-actor-email') || ''
-}
-
-function normalizeItems(items: unknown) {
-  if (!Array.isArray(items)) return { items: [], totalAmount: 0 }
-  const normalized = items.map((item: any) => ({
-    itemDate: item.itemDate ? new Date(item.itemDate) : null,
-    category: String(item.category ?? ''),
-    name: item.name ? String(item.name) : null,
-    description: item.description ? String(item.description) : null,
-    amount: Number(item.amount),
-    remark: item.remark ? String(item.remark) : null,
-    accountId: item.accountId ? Number(item.accountId) : null,
-  }))
-  if (normalized.some(item => !Number.isFinite(item.amount) || item.amount < 0 ||
-      (item.itemDate && Number.isNaN(item.itemDate.getTime())) ||
-      (item.accountId !== null && !Number.isInteger(item.accountId)))) {
-    throw new Error('Expense items need valid dates, non-negative amounts, and valid ledger accounts')
-  }
-  return {
-    items: normalized,
-    totalAmount: Math.round(normalized.reduce((sum, item) => sum + item.amount, 0) * 100) / 100,
-  }
 }
 
 export async function GET(request: NextRequest) {
@@ -122,8 +101,9 @@ export async function POST(request: NextRequest) {
       remarks: body.remarks ? String(body.remarks) : null,
       items: { create: items },
     }
-    const record = data.claimNo
-      ? await pdb.finExpenseClaim.create({ data })
+    const claimNo = data.claimNo
+    const record = claimNo
+      ? await pdb.finExpenseClaim.create({ data: { ...data, claimNo } })
       : await withCodeRetry(
           () => nextSeriesCode(pdb, 'claim'),
           claimNo => pdb.finExpenseClaim.create({ data: { ...data, claimNo } }),

@@ -3,7 +3,6 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { validateJournalDimensions } from '@/lib/fin-journal-dimensions'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,8 +54,6 @@ export async function GET(request: NextRequest) {
     const records = entries.flatMap(flatten)
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching journal entries:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
@@ -139,8 +136,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: flatten(entry) }, { status: 201 })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating journal entry:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
@@ -202,8 +197,6 @@ export async function PUT(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: flatten(entry) })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating journal entry:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
@@ -230,8 +223,6 @@ export async function DELETE(request: NextRequest) {
     await pdb.finJournalEntry.delete({ where: { id: line.entryId } })
     return NextResponse.json({ success: true })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting journal entry:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

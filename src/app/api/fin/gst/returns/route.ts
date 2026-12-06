@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
-import { collectInward, collectOutward, companyGstin, periodEndISO, periodRange, periodSummary } from '@/lib/fin-gst'
-import { LOCK_DATE_KEY, LOCK_HISTORY_KEY, getLockDate, toISODate } from '@/lib/fin-period-lock'
+import { collectInward, collectOutward, companyGstin, periodRange, periodSummary } from '@/lib/fin-gst'
+import { toISODate } from '@/lib/iso-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,7 +39,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// PUT { returnType, period, status, arn?, filedDate?, notes?, lockBooks?, actor }
+// PUT { returnType, period, status, arn?, filedDate?, notes?, actor }
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json()
@@ -52,7 +52,7 @@ export async function PUT(request: NextRequest) {
     try { periodRange(period) } catch (e: any) { return NextResponse.json({ success: false, error: e.message }, { status: 400 }) }
     if (!STATUSES.includes(status)) return NextResponse.json({ success: false, error: `Status must be one of: ${STATUSES.join(', ')}` }, { status: 400 })
 
-    const perm = status === 'Filed' || body.lockBooks ? 'GL_APPROVE' : 'GL_EDIT'
+    const perm = status === 'Filed' ? 'GL_APPROVE' : 'GL_EDIT'
     const denied = await assertPermission(pdb, actor, perm, { request, module: 'GL', entityId: `${returnType}-${period}` })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to update GST returns' }, { status: 403 })
 
@@ -81,27 +81,10 @@ export async function PUT(request: NextRequest) {
       notes: String(body.notes ?? '').trim() || null,
     }
 
-    const lockTo = periodEndISO(period)
-    const record = await pdb.$transaction(async (tx) => {
-      const saved = await tx.finGstReturn.upsert({
-        where: { returnType_period: { returnType, period } },
-        create: { returnType, period, ...data },
-        update: data,
-      })
-      // Optional: lock the books up to the end of the filed period so the
-      // filed figures can't drift. Only ever moves the lock date forward.
-      if (status === 'Filed' && body.lockBooks) {
-        const current = await getLockDate(tx)
-        if (!current || current < lockTo) {
-          const row = await tx.companySettings.findUnique({ where: { key: LOCK_HISTORY_KEY } })
-          let history: any[] = []
-          try { history = row?.value ? JSON.parse(row.value) : [] } catch { history = [] }
-          history = [{ action: 'Lock', lockDate: lockTo, previous: current, reason: `${returnType} for ${period} filed (ARN ${arn})`, by: actor || '(unknown)', at: new Date().toISOString() }, ...history].slice(0, 50)
-          await tx.companySettings.upsert({ where: { key: LOCK_DATE_KEY }, create: { key: LOCK_DATE_KEY, value: lockTo, label: 'Books locked up to', group: 'finance', updatedAt: new Date() }, update: { value: lockTo, updatedAt: new Date() } })
-          await tx.companySettings.upsert({ where: { key: LOCK_HISTORY_KEY }, create: { key: LOCK_HISTORY_KEY, value: JSON.stringify(history), label: 'Transaction lock history', group: 'finance', updatedAt: new Date() }, update: { value: JSON.stringify(history), updatedAt: new Date() } })
-        }
-      }
-      return saved
+    const record = await pdb.finGstReturn.upsert({
+      where: { returnType_period: { returnType, period } },
+      create: { returnType, period, ...data },
+      update: data,
     })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {

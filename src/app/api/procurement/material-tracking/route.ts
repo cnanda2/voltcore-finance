@@ -1,7 +1,68 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 
 export const dynamic = 'force-dynamic'
+
+const MODULE = 'procurement-material-tracking'
+const TEXT_FIELDS = ['poNo', 'vendor', 'project', 'site', 'material', 'category', 'unit', 'status'] as const
+const QTY_FIELDS = ['qtyRequired', 'qtyStock', 'qtyInTransit'] as const
+
+const bad = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status })
+
+const toDate = (v: unknown): Date | null | 'invalid' => {
+  if (v === undefined || v === null || v === '') return null
+  const d = new Date(String(v))
+  return isNaN(d.getTime()) ? 'invalid' : d
+}
+
+/**
+ * Copy only real columns from the request (never id / createdAt / updatedAt),
+ * coercing numbers and dates. `partial` = update: absent keys stay untouched,
+ * while an empty expectedDate clears it.
+ */
+function buildData(body: any, partial: boolean): { data: any } | { error: string } {
+  const data: any = {}
+  for (const k of TEXT_FIELDS) {
+    if (body[k] === undefined) continue
+    data[k] = body[k] === null ? null : String(body[k]).trim()
+  }
+  for (const k of QTY_FIELDS) {
+    if (body[k] === undefined) continue
+    const n = Number(body[k])
+    if (!Number.isFinite(n) || n < 0) return { error: `${k} must be a number of 0 or more` }
+    data[k] = n
+  }
+  if (body.daysOverdue !== undefined) data.daysOverdue = Math.max(0, Math.trunc(Number(body.daysOverdue) || 0))
+
+  if (body.scheduledDate !== undefined || !partial) {
+    const d = toDate(body.scheduledDate)
+    if (d === 'invalid') return { error: 'Scheduled date is invalid' }
+    if (!d) return { error: 'Scheduled date is required' }
+    data.scheduledDate = d
+  }
+  if (body.expectedDate !== undefined) {
+    const d = toDate(body.expectedDate)
+    if (d === 'invalid') return { error: 'Expected date is invalid' }
+    data.expectedDate = d
+  }
+
+  if (!partial || 'poNo' in data || 'material' in data || 'vendor' in data) {
+    for (const [k, label] of [['poNo', 'PO number'], ['material', 'Material'], ['vendor', 'Vendor']] as const) {
+      if ((!partial || k in data) && !data[k]) return { error: `${label} is required` }
+    }
+  }
+  if (!partial && !data.project) data.project = ''
+  if (!partial && !data.category) data.category = ''
+  return { data }
+}
+
+function prismaError(error: any, fallback: string) {
+  if (error?.code === 'P2002') return bad('This PO already has an entry for that material', 409)
+  if (error?.code === 'P2025') return bad('Entry not found — it may have been deleted. Refresh the list.', 404)
+  console.error(fallback, error)
+  return bad(fallback, 500)
+}
 
 export async function GET(request: NextRequest) {
   try {
@@ -10,59 +71,49 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
     console.error('Error fetching material tracking:', error)
-    return NextResponse.json({ success: false, error: 'Failed to fetch' }, { status: 500 })
+    return bad('Failed to fetch material tracking', 500)
   }
 }
 
 export async function POST(request: NextRequest) {
+  const denied = denyWithoutModule(request, MODULE)
+  if (denied) return denied
   try {
-    const body = await request.json()
-    const pdb = getDbForRequest(request)
-    if (!body.scheduledDate) return NextResponse.json({ success: false, error: 'scheduledDate is required' }, { status: 400 })
-    const data: any = { ...body }
-    data.scheduledDate = new Date(data.scheduledDate)
-    if (data.expectedDate) data.expectedDate = new Date(data.expectedDate)
-    else delete data.expectedDate
-    if (data.daysOverdue !== undefined) data.daysOverdue = Number(data.daysOverdue) || 0
-    for (const k of ['qtyRequired', 'qtyStock', 'qtyInTransit']) if (data[k] !== undefined) data[k] = Number(data[k]) || 0
-    const record = await pdb.finMaterialTrackingItem.create({ data })
+    const built = buildData(await request.json(), false)
+    if ('error' in built) return bad(built.error)
+    const record = await getDbForRequest(request).finMaterialTrackingItem.create({ data: built.data })
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
-    console.error('Error creating material tracking:', error)
-    return NextResponse.json({ success: false, error: 'Failed to create' }, { status: 500 })
+    return prismaError(error, 'Failed to create material entry')
   }
 }
 
 export async function PUT(request: NextRequest) {
+  const denied = denyWithoutModule(request, MODULE)
+  if (denied) return denied
   try {
     const body = await request.json()
-    const { id, ...raw } = body
-    if (!id) return NextResponse.json({ success: false, error: 'id required' }, { status: 400 })
-    const pdb = getDbForRequest(request)
-    const data: any = { ...raw }
-    if (data.scheduledDate) data.scheduledDate = new Date(data.scheduledDate)
-    if (data.expectedDate) data.expectedDate = new Date(data.expectedDate)
-    else if (data.expectedDate === '') delete data.expectedDate
-    if (data.daysOverdue !== undefined) data.daysOverdue = Number(data.daysOverdue) || 0
-    for (const k of ['qtyRequired', 'qtyStock', 'qtyInTransit']) if (data[k] !== undefined) data[k] = Number(data[k]) || 0
-    const record = await pdb.finMaterialTrackingItem.update({ where: { id }, data })
+    // The id may come in the body or the query string (?id=) — accept both.
+    const id = Number(body.id ?? new URL(request.url).searchParams.get('id'))
+    if (!Number.isInteger(id) || id <= 0) return bad('id is required')
+    const built = buildData(body, true)
+    if ('error' in built) return bad(built.error)
+    const record = await getDbForRequest(request).finMaterialTrackingItem.update({ where: { id }, data: built.data })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
-    console.error('Error updating material tracking:', error)
-    return NextResponse.json({ success: false, error: 'Failed to update' }, { status: 500 })
+    return prismaError(error, 'Failed to update material entry')
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  const denied = denyWithoutModule(request, MODULE)
+  if (denied) return denied
   try {
-    const { searchParams } = new URL(request.url)
-    const id = searchParams.get('id')
-    if (!id) return NextResponse.json({ success: false, error: 'id required' }, { status: 400 })
-    const pdb = getDbForRequest(request)
-    await pdb.finMaterialTrackingItem.delete({ where: { id: Number(id) } })
+    const id = Number(new URL(request.url).searchParams.get('id'))
+    if (!Number.isInteger(id) || id <= 0) return bad('id is required')
+    await getDbForRequest(request).finMaterialTrackingItem.delete({ where: { id } })
     return NextResponse.json({ success: true })
   } catch (error) {
-    console.error('Error deleting material tracking:', error)
-    return NextResponse.json({ success: false, error: 'Failed to delete' }, { status: 500 })
+    return prismaError(error, 'Failed to delete material entry')
   }
 }

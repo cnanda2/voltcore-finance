@@ -3,7 +3,6 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { postJournalEntry } from '@/lib/gl-posting'
 import { periodEnd, previewDepreciation } from '@/lib/fin-assets'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -83,8 +82,6 @@ export async function POST(request: NextRequest) {
     }, { timeout: 60000 })
     return NextResponse.json({ success: true, data: { period, entries: posted, total: Math.round(rows.reduce((s, r) => s + r.amount, 0) * 100) / 100 } })
   } catch (error: any) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     if (error?.code === 'P2002') return NextResponse.json({ success: false, error: 'Depreciation for this period was just posted by someone else — refresh' }, { status: 409 })
     console.error('Error posting depreciation:', error)
     return NextResponse.json({ success: false, error: 'Failed to post depreciation' }, { status: 500 })

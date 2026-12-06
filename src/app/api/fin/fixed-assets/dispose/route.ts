@@ -3,7 +3,7 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { postJournalEntry } from '@/lib/gl-posting'
 import { accumulatedOf } from '@/lib/fin-assets'
-import { periodLockedBody, toISODate } from '@/lib/fin-period-lock'
+import { toISODate } from '@/lib/iso-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -64,8 +64,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: { ...updated, gainLoss: result } })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error disposing asset:', error)
     return NextResponse.json({ success: false, error: 'Failed to dispose asset' }, { status: 500 })
   }

@@ -4,7 +4,6 @@ import { assertPermission } from '@/lib/fin-rbac'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { postJournalEntry, reverseJournalEntry, GL_ACCOUNTS } from '@/lib/gl-posting'
 import { primaryOf, tallyHeadOf } from '@/lib/tally-groups'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,8 +45,6 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: entries })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching vouchers:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch vouchers' }, { status: 500 })
   }
@@ -140,8 +137,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: { voucherNo, entryNo: entry?.entryNo, id: entry?.id } }, { status: 201 })
   } catch (error: any) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error posting voucher:', error)
     return NextResponse.json({ success: false, error: error?.message?.includes('not found') ? error.message : 'Failed to post voucher' }, { status: 500 })
   }

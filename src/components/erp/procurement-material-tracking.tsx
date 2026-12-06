@@ -62,34 +62,6 @@ const MATERIAL_IMPORT_FIELDS: ImportField[] = [
 ];
 const MATERIAL_SAMPLE_ROW = { poNo: 'PO-001', material: 'Circuit Breaker', category: 'Electrical', vendor: 'Siemens', project: 'Godda Unit 5', site: 'TPP Adani Godda', unit: 'Nos', qtyRequired: 10, qtyStock: 2, qtyInTransit: 8, scheduledDate: '2026-02-15', expectedDate: '2026-02-20', status: 'In Transit' };
 
-function generateMockMaterialItems(): MaterialItem[] {
-  const now = new Date(); const d = (off: number) => new Date(now.getTime() + off * 86400000).toISOString().split('T')[0];
-  return [
-    { id:1, poNo:'PO-2026-001', vendor:'Tata Steel Ltd.', project:'BALCO', site:'Main Plant', material:'Structural Steel ISMB 300', category:'Structural Steel', unit:'MT', qtyRequired:500, qtyStock:75, qtyInTransit:200, scheduledDate:d(-30), expectedDate:d(-15), status:'Overdue', daysOverdue:15 },
-    { id:2, poNo:'PO-2026-002', vendor:'Ultratech Cement', project:'BALCO', site:'Cooling Towers', material:'OPC 53 Grade Cement', category:'Cement', unit:'bags', qtyRequired:2500, qtyStock:800, qtyInTransit:1200, scheduledDate:d(-10), expectedDate:d(5), status:'On-Time', daysOverdue:0 },
-    { id:3, poNo:'PO-2026-003', vendor:'KEC International', project:'NTPC', site:'Switchyard', material:'HV Power Cable 33kV 3Cx400sqmm', category:'HV Cables', unit:'m', qtyRequired:2000, qtyStock:0, qtyInTransit:2000, scheduledDate:d(10), expectedDate:d(20), status:'Upcoming', daysOverdue:0 },
-    { id:4, poNo:'PO-2026-004', vendor:'Siemens Ltd.', project:'NTPC', site:'Turbine Building', material:'Power Transformer 50 MVA', category:'Transformers', unit:'units', qtyRequired:2, qtyStock:0, qtyInTransit:0, scheduledDate:d(30), expectedDate:d(45), status:'Upcoming', daysOverdue:0 },
-    { id:5, poNo:'PO-2026-005', vendor:'Jindal Pipes', project:'Hindalco', site:'Boiler Area', material:'CS ERW Pipe 12" Sch40', category:'Pipes', unit:'m', qtyRequired:1500, qtyStock:400, qtyInTransit:600, scheduledDate:d(-20), expectedDate:d(-5), status:'Overdue', daysOverdue:5 },
-    { id:6, poNo:'PO-2026-006', vendor:'ABB India', project:'Hindalco', site:'Main Plant', material:'11kV Switchgear Panel', category:'Switchgear', unit:'sets', qtyRequired:5, qtyStock:1, qtyInTransit:2, scheduledDate:d(-5), expectedDate:d(10), status:'On-Time', daysOverdue:0 },
-    { id:7, poNo:'PO-2026-007', vendor:'Schneider Electric', project:'Coal India', site:'Coal Handling', material:'LV Control Panel MCC', category:'Control Panels', unit:'pcs', qtyRequired:8, qtyStock:2, qtyInTransit:4, scheduledDate:d(5), expectedDate:d(20), status:'Upcoming', daysOverdue:0 },
-    { id:8, poNo:'PO-2026-008', vendor:'Prysmian Group', project:'Coal India', site:'Switchyard', material:'33kV Cable Trays Perforated', category:'Cable Trays', unit:'m', qtyRequired:1200, qtyStock:300, qtyInTransit:500, scheduledDate:d(-15), expectedDate:d(0), status:'On-Time', daysOverdue:0 },
-    { id:9, poNo:'PO-2026-009', vendor:'JSW Steel Ltd.', project:'JSW', site:'Raw Water Intake', material:'MS Angle 75x75x6', category:'Structural Steel', unit:'MT', qtyRequired:300, qtyStock:120, qtyInTransit:80, scheduledDate:d(-40), expectedDate:d(-25), status:'Overdue', daysOverdue:25 },
-    { id:10, poNo:'PO-2026-010', vendor:'ACC Cement', project:'JSW', site:'Main Plant', material:'PPC Cement Grade 43', category:'Cement', unit:'bags', qtyRequired:4000, qtyStock:1500, qtyInTransit:0, scheduledDate:d(0), expectedDate:d(12), status:'On-Time', daysOverdue:0 },
-    { id:11, poNo:'PO-2026-011', vendor:'Havells India', project:'NTPC', site:'Workshop', material:'LT Power Cable 4Cx95sqmm', category:'HV Cables', unit:'m', qtyRequired:3000, qtyStock:900, qtyInTransit:1200, scheduledDate:d(-8), expectedDate:d(7), status:'On-Time', daysOverdue:0 },
-    { id:12, poNo:'PO-2026-012', vendor:'Crompton Greaves', project:'BALCO', site:'Switchyard', material:'Distribution Transformer 2 MVA', category:'Transformers', unit:'units', qtyRequired:4, qtyStock:1, qtyInTransit:1, scheduledDate:d(20), expectedDate:d(35), status:'Upcoming', daysOverdue:0 },
-    { id:13, poNo:'PO-2026-013', vendor:'Maharashtra Seamless', project:'Coal India', site:'Boiler Area', material:'Alloy Steel Pipe 8" Sch80', category:'Pipes', unit:'m', qtyRequired:800, qtyStock:200, qtyInTransit:300, scheduledDate:d(-25), expectedDate:d(-10), status:'Overdue', daysOverdue:10 },
-    { id:14, poNo:'PO-2026-014', vendor:'Kirloskar Brothers', project:'Hindalco', site:'Cooling Towers', material:'Pump Motor Assembly 75 kW', category:'Motors', unit:'units', qtyRequired:6, qtyStock:2, qtyInTransit:2, scheduledDate:d(-3), expectedDate:d(14), status:'On-Time', daysOverdue:0 },
-    { id:15, poNo:'PO-2026-015', vendor:'L&T Switchgear', project:'JSW', site:'Main Plant', material:'VCB 11kV 630A', category:'Switchgear', unit:'sets', qtyRequired:10, qtyStock:4, qtyInTransit:3, scheduledDate:d(7), expectedDate:d(21), status:'Upcoming', daysOverdue:0 },
-    { id:16, poNo:'PO-2026-016', vendor:'Schneider Electric', project:'BALCO', site:'Turbine Building', material:'PLC Control Panel', category:'Control Panels', unit:'pcs', qtyRequired:6, qtyStock:2, qtyInTransit:1, scheduledDate:d(-12), expectedDate:d(3), status:'On-Time', daysOverdue:0 },
-    { id:17, poNo:'PO-2026-017', vendor:'Legrand India', project:'NTPC', site:'Coal Handling', material:'GI Cable Tray 600mm', category:'Cable Trays', unit:'m', qtyRequired:900, qtyStock:250, qtyInTransit:400, scheduledDate:d(-6), expectedDate:d(9), status:'On-Time', daysOverdue:0 },
-    { id:18, poNo:'PO-2026-018', vendor:'Astral Ltd.', project:'Hindalco', site:'Workshop', material:'PVC Conduit 25mm', category:'Conduits', unit:'m', qtyRequired:5000, qtyStock:1800, qtyInTransit:0, scheduledDate:d(4), expectedDate:d(18), status:'Upcoming', daysOverdue:0 },
-    { id:19, poNo:'PO-2026-019', vendor:'Ashlok Safe Earthing', project:'Coal India', site:'Raw Water Intake', material:'Copper Bonded Earth Rod 3m', category:'Earthing Materials', unit:'sets', qtyRequired:150, qtyStock:60, qtyInTransit:40, scheduledDate:d(-35), expectedDate:d(-20), status:'Overdue', daysOverdue:20 },
-    { id:20, poNo:'PO-2026-020', vendor:'Supreme Industries', project:'JSW', site:'Cooling Towers', material:'HDPE Pipe 315mm PN10', category:'Pipes', unit:'m', qtyRequired:600, qtyStock:0, qtyInTransit:600, scheduledDate:d(-2), expectedDate:d(11), status:'On-Time', daysOverdue:0 },
-    { id:21, poNo:'PO-2026-021', vendor:'CG Power', project:'NTPC', site:'Main Plant', material:'HT Motor 3.3kV 500kW', category:'Motors', unit:'units', qtyRequired:3, qtyStock:1, qtyInTransit:0, scheduledDate:d(25), expectedDate:d(42), status:'Upcoming', daysOverdue:0 },
-    { id:22, poNo:'PO-2026-022', vendor:'Bharat Forge', project:'BALCO', site:'Boiler Area', material:'Gate Valve 6" 150# CS', category:'Valves', unit:'pcs', qtyRequired:40, qtyStock:15, qtyInTransit:10, scheduledDate:d(-18), expectedDate:d(-3), status:'Overdue', daysOverdue:3 },
-  ];
-}
-
 const PROJECTS = ['BALCO', 'NTPC', 'Hindalco', 'Coal India', 'JSW'];
 const CATEGORIES = ['Structural Steel', 'Cement', 'HV Cables', 'Transformers', 'Pipes', 'Valves', 'Motors', 'Switchgear', 'Control Panels', 'Cable Trays', 'Conduits', 'Earthing Materials'];
 const UNITS: Record<string, string> = {
@@ -226,28 +198,21 @@ export default function ProcurementMaterialTracking() {
     }));
   };
 
-  useEffect(() => {
+  // Real data only: an empty table stays empty, a failure shows the error.
+  const loadRecords = () => {
+    setLoading(true);
+    setError(null);
     fetch('/api/procurement/material-tracking')
       .then(res => res.json())
       .then(data => {
-        if (data.success) {
-          if (data.data && data.data.length > 0) {
-            setRecords(data.data);
-          } else {
-            setRecords(generateMockMaterialItems());
-            toast.info('Showing sample data — API unavailable');
-          }
-        } else {
-          setRecords(generateMockMaterialItems());
-          toast.info('Showing sample data — API unavailable');
-        }
+        if (data.success) setRecords(data.data || []);
+        else { setError(data.error || 'Failed to load material tracking data'); toast.error(data.error || 'Failed to load material tracking data'); }
       })
-      .catch(() => {
-        setRecords(generateMockMaterialItems());
-        toast.info('Showing sample data — API unavailable');
-      })
+      .catch(err => { setError(err.message); toast.error('Failed to load material tracking data'); })
       .finally(() => setLoading(false));
-  }, []);
+  };
+
+  useEffect(() => { loadRecords(); }, []);
 
   const filteredList = useMemo(() => {
     let arr = [...records];
@@ -266,7 +231,7 @@ export default function ProcurementMaterialTracking() {
 
   const openEdit = (r: MaterialItem) => {
     setEditTarget(r);
-    setForm({ poNo: r.poNo, vendor: r.vendor, project: r.project, site: r.site, material: r.material, category: r.category, unit: r.unit, qtyRequired: r.qtyRequired, qtyStock: r.qtyStock, qtyInTransit: r.qtyInTransit, scheduledDate: r.scheduledDate, expectedDate: r.expectedDate });
+    setForm({ poNo: r.poNo, vendor: r.vendor, project: r.project, site: r.site, material: r.material, category: r.category, unit: r.unit, qtyRequired: r.qtyRequired, qtyStock: r.qtyStock, qtyInTransit: r.qtyInTransit, scheduledDate: dateOnly(r.scheduledDate), expectedDate: dateOnly(r.expectedDate) });
     setFormOpen(true);
   };
 
@@ -275,17 +240,17 @@ export default function ProcurementMaterialTracking() {
     const { status, daysOverdue } = computeStatus(form.scheduledDate, form.expectedDate, form.qtyStock, form.qtyRequired);
     try {
       if (editTarget) {
-        const res = await fetch(`/api/procurement/material-tracking?id=${editTarget.id}`, {
+        const res = await fetch('/api/procurement/material-tracking', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...form, status, daysOverdue }),
+          body: JSON.stringify({ id: editTarget.id, ...form, status, daysOverdue }),
         });
         const data = await res.json();
         if (data.success) {
-          setRecords(prev => prev.map(r => r.id === editTarget.id ? { ...r, ...form, status, daysOverdue } : r));
+          setRecords(prev => prev.map(r => r.id === editTarget.id ? data.data : r));
           toast.success(`Material entry ${form.poNo} updated`);
         } else {
-          toast.error(data.message || 'Failed to update');
+          toast.error(data.error || 'Failed to update');
           return;
         }
       } else {
@@ -299,7 +264,7 @@ export default function ProcurementMaterialTracking() {
           setRecords(prev => [...prev, data.data]);
           toast.success(`Material entry ${form.poNo} created`);
         } else {
-          toast.error(data.message || 'Failed to create');
+          toast.error(data.error || 'Failed to create');
           return;
         }
       }
@@ -319,7 +284,7 @@ export default function ProcurementMaterialTracking() {
         setRecords(prev => prev.filter(r => r.id !== deleteTarget.id));
         toast.success(`Entry ${deleteTarget.poNo} deleted`);
       } else {
-        toast.error(data.message || 'Failed to delete');
+        toast.error(data.error || 'Failed to delete');
         setDeleteOpen(false);
         setDeleteTarget(null);
         return;
@@ -379,7 +344,7 @@ export default function ProcurementMaterialTracking() {
           <AlertTriangle size={24} className="text-[#ff3d3d] mb-2" />
           <span className="text-[14px] font-semibold text-[#ff3d3d]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>Failed to load data</span>
           <p className="text-[11px] text-[#8899aa] mt-1 mb-4">{error}</p>
-          <button onClick={() => { setLoading(true); setError(null); fetch('/api/procurement/material-tracking').then(res => res.json()).then(data => { if (data.success) setRecords(data.data); else setError('Failed to load material tracking data'); }).catch(err => setError(err.message)).finally(() => setLoading(false)); }} className="px-3 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-semibold hover:bg-[#e8991a]">Retry</button>
+          <button onClick={loadRecords} className="px-3 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-semibold hover:bg-[#e8991a]">Retry</button>
         </div>
       </div>
     );

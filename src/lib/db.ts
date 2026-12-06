@@ -1,6 +1,5 @@
 import { PrismaClient } from '@prisma/client'
 import { NextRequest } from 'next/server'
-import { withPeriodLock } from '@/lib/fin-period-lock'
 
 // ── Singleton cache keyed by DB URL ─────────────────────────────
 // One PrismaClient (and one connection pool) per distinct DB URL, reused across
@@ -24,11 +23,10 @@ function withPoolParams(url: string): string {
 export function getClientForUrl(url: string): PrismaClient {
   const cached = clientCache.get(url)
   if (cached) return cached
-  // Every tenant client enforces Finance transaction locking on journal writes.
-  const client = withPeriodLock(new PrismaClient({
+  const client = new PrismaClient({
     datasources: { db: { url: withPoolParams(url) } },
     log: process.env.NODE_ENV !== 'production' ? ['error'] : [],
-  }))
+  })
   clientCache.set(url, client)
   return client
 }

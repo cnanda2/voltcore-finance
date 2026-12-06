@@ -4,7 +4,7 @@ import { assertPermission } from '@/lib/fin-rbac'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { postJournalEntry, GL_ACCOUNTS } from '@/lib/gl-posting'
 import { accumulatedOf } from '@/lib/fin-assets'
-import { periodLockedBody, toISODate } from '@/lib/fin-period-lock'
+import { toISODate } from '@/lib/iso-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -113,8 +113,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating fixed asset:', error)
     return NextResponse.json({ success: false, error: 'Failed to register asset' }, { status: 500 })
   }

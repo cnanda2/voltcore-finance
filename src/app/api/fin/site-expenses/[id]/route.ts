@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { normalizeItems } from '@/lib/expense-items'
 import { assertPermission } from '@/lib/fin-rbac'
 import { notifyFinance, deriveFinYear, SITE_APPROVERS, inr } from '@/lib/notification-bus'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -100,8 +100,6 @@ export async function GET(request: NextRequest, { params }: any) {
     const record = await loadClaim(pdb, id)
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching site expense:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch' }, { status: 500 })
   }
@@ -180,8 +178,6 @@ export async function PUT(request: NextRequest, { params }: any) {
         try {
           await validatePostingAccounts(pdb, existing)
         } catch (error) {
-          const locked = periodLockedBody(error)
-          if (locked) return NextResponse.json(locked.body, { status: locked.status })
           return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Expense account setup is incomplete' }, { status: 409 })
         }
       }
@@ -434,8 +430,6 @@ export async function PUT(request: NextRequest, { params }: any) {
     })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating site expense:', error)
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Failed to update' }, { status: 400 })
   }
@@ -457,8 +451,6 @@ export async function DELETE(request: NextRequest, { params }: any) {
     await pdb.finExpenseClaim.delete({ where: { id } })
     return NextResponse.json({ success: true })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting site expense:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete' }, { status: 500 })
   }

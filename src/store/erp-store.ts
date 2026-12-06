@@ -9,7 +9,7 @@ export const MODULE_TREE: Record<string, string[]> = {
   procurement: ['procurement', 'procurement-pr', 'procurement-rfq', 'procurement-po-register', 'procurement-material-tracking', 'po-approval-stepper', 'rfq-comparison-matrix', 'grn-3way-match'],
   // Legacy alias: the old "Finance" menu was merged into "Finance & Accounts".
   // Kept so accounts whose saved grants still say 'finance' keep their access.
-  finance: ['finance', 'finance-accounts', 'finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'journal-entries', 'bank-cash', 'fin-bank-reconciliation', 'taxation', 'budget', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'notifications-ultra', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-transaction-lock', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
+  finance: ['finance', 'finance-accounts', 'finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'journal-entries', 'bank-cash', 'fin-bank-reconciliation', 'taxation', 'budget', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'notifications-ultra', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
   sales: ['sales', 'sales-tax-invoices', 'sales-orders', 'sales-quotations', 'fin-credit-notes', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-revenue-forecast', 'sales-client-accounts', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors'],
   projects: ['projects', 'project-list', 'project-hierarchy', 'budget', 'boq-entry', 'job-progress', 'sites', 'scrap-entry'],
   assets: ['assets', 'equipment', 'permits', 'safety'],
@@ -22,7 +22,7 @@ export const MODULE_TREE: Record<string, string[]> = {
   'master-setup': ['fin-sites', 'fin-jobs', 'fin-items', 'fin-clients', 'procurement-vendors', 'employees'],
   inventory: ['site-store', 'material-receipt', 'material-issue-wip', 'stock-ledger', 'scrap-entry'],
   'sales-billing': ['sales-orders', 'sales-quotations', 'ra-work-slider', 'sales-tax-invoices', 'receipt-entry', 'fin-credit-notes', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-client-accounts'],
-  'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-transaction-lock', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
+  'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
   'petty-cash': ['fin-petty-cash-custodian', 'fin-petty-cash', 'fin-petty-cash-approval-queue', 'fin-petty-cash-replenishment', 'fin-petty-cash-fund-allocation', 'fin-petty-cash-ledger', 'fin-petty-cash-reconciliation', 'fin-fund-master', 'fin-cash-request'],
   mis: ['report-drilldown', 'po-cost-tree', 'customer-profitability', 'budget'],
 }
@@ -103,7 +103,7 @@ export type ModuleId =
    | 'quick-sales-entry' | 'sales-register' | 'day-book' | 'sundry-debtors-creditors'
    | 'debit-note' | 'contra-voucher' | 'quick-purchase-entry' | 'account-groups'
    // Accountant tools
-   | 'fin-journal-templates' | 'fin-recurring-journals' | 'fin-transaction-lock'
+   | 'fin-journal-templates' | 'fin-recurring-journals'
    | 'fin-fixed-assets' | 'gst-returns' | 'gst-payments' | 'gst-compliance'
   // Projects sub-modules
   | 'project-list'
@@ -277,7 +277,6 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'contra-voucher', icon: 'ArrowRightLeft', label: 'Contra Voucher', section: 'General Ledger' },
     { id: 'fin-journal-templates', icon: 'FileStack', label: 'Journal Templates', section: 'General Ledger' },
     { id: 'fin-recurring-journals', icon: 'Repeat', label: 'Recurring Journals', section: 'General Ledger' },
-    { id: 'fin-transaction-lock', icon: 'Lock', label: 'Transaction Locking', section: 'General Ledger' },
     { id: 'debit-note', icon: 'Receipt', label: 'Debit Note', section: 'Accounts Payable' },
     { id: 'quick-purchase-entry', icon: 'ShoppingBag', label: 'Quick Purchase Entry', section: 'Accounts Payable' },
 
@@ -475,7 +474,6 @@ export const MODULE_CONFIG: Record<string, ModuleConfig> = {
   'account-groups': { title: 'Account Groups', breadcrumb: 'Finance & Accounts › Account Groups' },
   'fin-journal-templates': { title: 'Journal Templates', breadcrumb: 'Finance & Accounts › Journal Templates' },
   'fin-recurring-journals': { title: 'Recurring Journals', breadcrumb: 'Finance & Accounts › Recurring Journals' },
-  'fin-transaction-lock': { title: 'Transaction Locking', breadcrumb: 'Finance & Accounts › Transaction Locking' },
   'fin-fixed-assets': { title: 'Fixed Assets', breadcrumb: 'Finance & Accounts › Fixed Assets' },
   'gst-compliance': { title: 'GST Compliance', breadcrumb: 'Finance & Accounts › GST Compliance' },
   'gst-returns': { title: 'GST Returns & Filing', breadcrumb: 'Finance & Accounts › GST Returns & Filing' },

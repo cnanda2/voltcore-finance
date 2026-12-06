@@ -6,7 +6,6 @@ import {
   postJournalEntry, GL_ACCOUNTS, checkPostedJournalEntry,
   findJournalEntryByReference, reverseJournalEntry,
 } from '@/lib/gl-posting'
-import { periodLockedBody, assertDateOpen, getLockDate } from '@/lib/fin-period-lock'
 import { requiredMissing } from '@/lib/required-fields'
 
 export const dynamic = 'force-dynamic'
@@ -60,8 +59,6 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching tax invoices:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
@@ -78,7 +75,6 @@ export async function POST(request: NextRequest) {
     if (missing) return NextResponse.json({ success: false, error: missing }, { status: 400 })
     const invoiceDate = new Date(data.invoiceDate)
     if (Number.isNaN(invoiceDate.getTime())) return NextResponse.json({ success: false, error: 'Invalid invoice date' }, { status: 400 })
-    assertDateOpen(await getLockDate(pdb), invoiceDate, 'Invoices')
     // Number, invoice and GL commit together: a failed save burns no invoice
     // number (GST needs a continuous series) and leaves nothing half-posted.
     const record = await pdb.$transaction(async (tx: any) => {
@@ -100,8 +96,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating tax invoice:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
@@ -154,8 +148,6 @@ export async function PUT(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating tax invoice:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
@@ -183,8 +175,6 @@ export async function DELETE(request: NextRequest) {
     await pdb.salesTaxInvoice.delete({ where: { id: invId } })
     return NextResponse.json({ success: true })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting tax invoice:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

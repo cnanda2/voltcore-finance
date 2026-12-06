@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { validateJournalDimensions } from '@/lib/fin-journal-dimensions'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 const INCLUDE = { lines: { include: { account: true } } }
 
@@ -105,8 +104,6 @@ export async function PUT(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: flatten(entry) })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error batch updating journal entries:', error)
     return NextResponse.json({ success: false, error: 'Failed to update entries' }, { status: 500 })
   }

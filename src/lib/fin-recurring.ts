@@ -7,7 +7,7 @@
 
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { validateJournalDimensions } from '@/lib/fin-journal-dimensions'
-import { toISODate } from '@/lib/fin-period-lock'
+import { toISODate } from '@/lib/iso-date'
 
 export const FREQUENCIES = ['Weekly', 'Monthly', 'Quarterly', 'Half-Yearly', 'Yearly'] as const
 export type Frequency = typeof FREQUENCIES[number]

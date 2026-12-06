@@ -2,6 +2,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { HandCoins, Plus, RefreshCw, AlertTriangle, Trash2, Pencil, Eye, Check, Loader2, Search } from 'lucide-react';
 import { toast } from 'sonner';
+import EmployeeLinkCard from './_employee-link-card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 
 const STATUSES = ['Pending', 'Approved', 'Disbursed', 'Rejected'] as const;
@@ -144,13 +145,7 @@ export default function MyCashRequests() {
     } catch { toast.error('Failed to withdraw'); }
   };
 
-  if (!hasEmployee) return (
-    <div className="p-6 text-center">
-      <AlertTriangle size={32} className="mx-auto text-[#f5a623] mb-3" />
-      <p className="text-[13px] font-semibold text-[#e2e8f0] mb-1">Employee profile not linked</p>
-      <p className="text-[11px] text-[#5a6878]">Contact your administrator to link your account.</p>
-    </div>
-  );
+  if (!hasEmployee) return <EmployeeLinkCard onLinked={() => { setHasEmployee(true); fetchData(); }} />;
 
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#f5a623]" size={24} /></div>;
 

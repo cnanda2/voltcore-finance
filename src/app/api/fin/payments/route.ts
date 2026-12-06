@@ -3,7 +3,6 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
 import { postJournalEntry, GL_ACCOUNTS } from '@/lib/gl-posting'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -55,8 +54,6 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('[payments GET] error:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch payment data' }, { status: 500 })
   }
@@ -265,8 +262,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: { txn, updatedBill, newBalance } }, { status: 201 })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('[payments POST] error:', error)
     return NextResponse.json({ success: false, error: 'Failed to process payment' }, { status: 500 })
   }

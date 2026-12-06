@@ -100,7 +100,6 @@ const MODULE_PATHS: Record<string, () => Promise<{ default: React.ComponentType 
   'account-groups': () => import('@/components/erp/account-groups'),
   'fin-journal-templates': () => import('@/components/erp/fin-journal-templates'),
   'fin-recurring-journals': () => import('@/components/erp/fin-recurring-journals'),
-  'fin-transaction-lock': () => import('@/components/erp/fin-transaction-lock'),
   'fin-fixed-assets': () => import('@/components/erp/fin-fixed-assets'),
   'gst-compliance': () => import('@/components/erp/gst-compliance'),
   'gst-returns': () => import('@/components/erp/gst-returns'),

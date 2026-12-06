@@ -3,7 +3,7 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { validateJournalDimensions } from '@/lib/fin-journal-dimensions'
 import { FREQUENCIES, parseTemplateLines, templateTotals } from '@/lib/fin-recurring'
-import { toISODate } from '@/lib/fin-period-lock'
+import { toISODate } from '@/lib/iso-date'
 
 export const dynamic = 'force-dynamic'
 

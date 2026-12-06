@@ -4,7 +4,7 @@ import { assertPermission } from '@/lib/fin-rbac'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { postJournalEntry, reverseJournalEntry, GL_ACCOUNTS } from '@/lib/gl-posting'
 import { periodRange } from '@/lib/fin-gst'
-import { periodLockedBody, toISODate } from '@/lib/fin-period-lock'
+import { toISODate } from '@/lib/iso-date'
 
 export const dynamic = 'force-dynamic'
 
@@ -117,8 +117,6 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error recording GST payment:', error)
     return NextResponse.json({ success: false, error: 'Failed to record GST payment' }, { status: 500 })
   }
@@ -147,8 +145,6 @@ export async function PUT(request: NextRequest) {
     const updated = await pdb.finGstPayment.update({ where: { id }, data: { status: 'Reversed', notes: [rec.notes, `Reversed: ${reason}`].filter(Boolean).join(' | ') } })
     return NextResponse.json({ success: true, data: updated })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error reversing GST payment:', error)
     return NextResponse.json({ success: false, error: 'Failed to reverse GST payment' }, { status: 500 })
   }

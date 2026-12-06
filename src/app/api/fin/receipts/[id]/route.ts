@@ -3,7 +3,6 @@ import { Prisma } from '@prisma/client'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { GL_ACCOUNTS } from '@/lib/gl-posting'
-import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -81,14 +80,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
         }
         const siteCode = invoice.site?.siteCode
         if (!siteCode) throw new Error(`Invoice ${invoice.invoiceNo} has no site code`)
-        const group = allocBySite.get(invoice.siteId) || { siteId: invoice.siteId, siteCode, allocations: [], cash: 0, tds: 0 }
+        const group = allocBySite.get(invoice.siteId) || { siteId: invoice.siteId, siteCode, allocations: [] as any[], cash: 0, tds: 0 }
         group.allocations.push({ allocation, invoice })
         group.cash = roundMoney(group.cash + allocation.amount)
         group.tds = roundMoney(group.tds + allocation.tdsAmount)
         allocBySite.set(invoice.siteId, group)
       }
 
-      const accountCodes = [GL_ACCOUNTS.ACCOUNTS_RECEIVABLE]
+      const accountCodes: string[] = [GL_ACCOUNTS.ACCOUNTS_RECEIVABLE]
       if (current.mode === 'Cash') accountCodes.push(GL_ACCOUNTS.CASH)
       const accounts = await tx.finAccount.findMany({
         where: { accountCode: { in: accountCodes }, isActive: true, type: 'Asset' },
@@ -238,8 +237,6 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     return NextResponse.json({ success: true, data: posted })
   } catch (error) {
-    const locked = periodLockedBody(error)
-    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error posting receipt:', error)
     if (error instanceof Error && (error.message.includes('no longer') || error.message.includes('Only draft'))) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 })
