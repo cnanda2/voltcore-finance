@@ -13,14 +13,14 @@ import { useTableControls, PaginationBar, SortableTh } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import ImportWizard, { type ImportField } from './_import-wizard';
 import { FormField, SearchableSelect, DatalistField, useFormValidation, required } from './_form-controls';
-import { FilterBar, type ListFilters } from './_list-filter-bar';
+import { FilterBar, FilterSelect, type ListFilters } from './_list-filter-bar';
 import { StatusBadge } from './_status-badge';
 
 interface ARRecord {
   id: number; invoiceNo: string; client: string; clientCode: string | null;
   invoiceRef?: string | null; description: string | null; amount: number; tax: number; totalAmount: number;
   taxCodeId?: number | null; cgstAmount?: number; sgstAmount?: number; igstAmount?: number; cessAmount?: number;
-  dueDate: string; receivedDate: string | null; status: string;
+  invoiceDate?: string | null; dueDate: string; receivedDate: string | null; status: string;
   receivedAmount: number; tdsAmount: number; deductionType: string | null; otherDeduction: number;
   siteId: number | null; partyId: number | null; jobCode: string | null;
   poNo: string | null; costCenter: string | null; department: string | null; projectManager: string | null;
@@ -37,7 +37,7 @@ interface WorkOrderRef { id: number; workOrderNo: string; customerId: number; si
 
 interface FormData {
   invoiceNo: string; client: string; clientCode: string; invoiceRef: string;
-  description: string; dueDate: string; totalAmount: number; status: string; taxCodeId: string;
+  description: string; invoiceDate: string; dueDate: string; totalAmount: number; status: string; taxCodeId: string;
   receivedAmount: number; tdsAmount: number; deductionType: string; otherDeduction: number;
   siteId: string; partyId: string; jobCode: string;
   poNo: string; workOrderNo: string; costCenter: string; department: string; projectManager: string;
@@ -95,7 +95,7 @@ const AR_IMPORT_FIELDS: ImportField[] = [
 ];
 const AR_SAMPLE_ROW = { invoiceNo: 'AR/2024-25/001', client: 'NTPC Ltd', clientCode: 'NTPC-001', invoiceRef: 'REF-001', description: 'Electrical panel installation', siteCode: 'SIT-001', jobCode: 'JOB-2026-001', workOrderNo: 'WO/2026/0001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma', amount: 4500000, tax: 810000, totalAmount: 5310000, receivedAmount: 6000000, tdsAmount: 100000, deductionType: 'Retention', otherDeduction: 50000, dueDate: '2025-02-15', status: 'Partially Received' };
 
-const EMPTY_FORM: FormData = { invoiceNo: '', client: '', clientCode: '', invoiceRef: '', description: '', dueDate: '', totalAmount: 0, status: 'Pending', taxCodeId: '', receivedAmount: 0, tdsAmount: 0, deductionType: '', otherDeduction: 0, siteId: '', partyId: '', jobCode: '', poNo: 'NA', workOrderNo: '', costCenter: '', department: '', projectManager: '' };
+const EMPTY_FORM: FormData = { invoiceNo: '', client: '', clientCode: '', invoiceRef: '', description: '', invoiceDate: new Date().toISOString().slice(0, 10), dueDate: '', totalAmount: 0, status: 'Pending', taxCodeId: '', receivedAmount: 0, tdsAmount: 0, deductionType: '', otherDeduction: 0, siteId: '', partyId: '', jobCode: '', poNo: 'NA', workOrderNo: '', costCenter: '', department: '', projectManager: '' };
 const NEW_LINE = (): LineItem => ({ id: Date.now() + Math.random(), description: '', glAccount: '', quantity: 1, unitPrice: 0 });
 
 export default function AccountsReceivable() {
@@ -135,18 +135,40 @@ export default function AccountsReceivable() {
 
   const statuses = useMemo(() => [...new Set(records.map(r => r.status).filter(Boolean))], [records]);
   const setFilter = (key: keyof ListFilters, value: string) => setFilters((p) => ({ ...p, [key]: value }));
+  // Dropdown filters hold exact master values, so match exactly — a substring
+  // match made "SITE-1" also return SITE-10, SITE-11, …
+  const dimFiltered = useMemo(() => {
+    const eq = (a: string | null | undefined, b: string) => (a || '').trim().toLowerCase() === b.trim().toLowerCase();
+    let rows = records;
+    if (filters.site) rows = rows.filter(r => eq(r.site?.siteCode, filters.site!));
+    if (filters.jobCode) rows = rows.filter(r => eq(r.jobCode, filters.jobCode!));
+    if (filters.poNo) rows = rows.filter(r => eq(r.poNo, filters.poNo!));
+    if (filters.costCenter) rows = rows.filter(r => eq(r.costCenter, filters.costCenter!));
+    if (filters.department) rows = rows.filter(r => eq(r.department, filters.department!));
+    return rows;
+  }, [records, filters]);
   const statusFiltered = useMemo(
-    () => {
-      let rows = statusFilter === 'all' ? records : records.filter(r => r.status === statusFilter);
-      if (filters.site) rows = rows.filter(r => `${r.site?.siteCode ?? ''} ${r.site?.name ?? ''}`.toLowerCase().includes(filters.site!.toLowerCase()));
-      if (filters.jobCode) rows = rows.filter(r => (r.jobCode || '').toLowerCase().includes(filters.jobCode!.toLowerCase()));
-      if (filters.poNo) rows = rows.filter(r => (r.poNo || '').toLowerCase().includes(filters.poNo!.toLowerCase()));
-      if (filters.costCenter) rows = rows.filter(r => (r.costCenter || '').toLowerCase().includes(filters.costCenter!.toLowerCase()));
-      if (filters.department) rows = rows.filter(r => (r.department || '').toLowerCase().includes(filters.department!.toLowerCase()));
-      return rows;
-    },
-    [records, statusFilter, filters]
+    () => statusFilter === 'all' ? dimFiltered : dimFiltered.filter(r => r.status === statusFilter),
+    [dimFiltered, statusFilter]
   );
+  const filterOptions = useMemo(() => {
+    const uniq = (vals: (string | null | undefined)[]) => [...new Set(vals.map(v => (v || '').trim()).filter(v => v && v !== 'NA'))].sort();
+    const site = sites.find(x => x.siteCode === filters.site);
+    return {
+      sites: sites.map(x => ({ value: x.siteCode, label: x.siteCode, sublabel: x.name })),
+      // Only jobs of the chosen site, so the two filters can't contradict each other.
+      jobs: jobs.filter(j => !site || j.siteId === site.id).map(j => ({ value: j.jobCode, label: j.jobCode, sublabel: j.siteName || j.description || '' })),
+      poNos: uniq(records.map(r => r.poNo)).map(v => ({ value: v, label: v })),
+      costCenters: uniq(records.map(r => r.costCenter)),
+      departments: uniq(records.map(r => r.department)),
+    };
+  }, [sites, jobs, records, filters.site]);
+  const setSiteFilter = (key: keyof ListFilters, value: string) => {
+    if (key !== 'site') return setFilter(key, value);
+    const site = sites.find(x => x.siteCode === value);
+    const job = jobs.find(j => j.jobCode === filters.jobCode);
+    setFilters(p => ({ ...p, site: value, jobCode: site && job && job.siteId !== site.id ? '' : p.jobCode }));
+  };
   const tc = useTableControls(statusFiltered, (r) => `${r.invoiceNo} ${r.client} ${r.clientCode ?? ''} ${r.description ?? ''} ${r.status}`);
 
   const fetchData = useCallback(async () => {
@@ -187,7 +209,7 @@ export default function AccountsReceivable() {
 
   const openEdit = (r: ARRecord) => {
     setEditTarget(r);
-    setForm({ invoiceNo: r.invoiceNo, client: r.client, clientCode: r.clientCode || '', invoiceRef: r.invoiceRef || '', description: r.description || '', dueDate: r.dueDate?.split('T')[0] || '', totalAmount: r.totalAmount, status: r.status, taxCodeId: r.taxCodeId ? String(r.taxCodeId) : '', receivedAmount: r.receivedAmount || 0, tdsAmount: r.tdsAmount || 0, deductionType: r.deductionType || '', otherDeduction: r.otherDeduction || 0, siteId: r.siteId ? String(r.siteId) : '', partyId: r.partyId ? String(r.partyId) : '', jobCode: r.jobCode || '', poNo: r.poNo || 'NA', workOrderNo: r.workOrder?.workOrderNo || r.workOrderNo || '', costCenter: r.costCenter || '', department: r.department || '', projectManager: r.projectManager || '' });
+    setForm({ invoiceNo: r.invoiceNo, client: r.client, clientCode: r.clientCode || '', invoiceRef: r.invoiceRef || '', description: r.description || '', invoiceDate: (r.invoiceDate || r.dueDate)?.split('T')[0] || '', dueDate: r.dueDate?.split('T')[0] || '', totalAmount: r.totalAmount, status: r.status, taxCodeId: r.taxCodeId ? String(r.taxCodeId) : '', receivedAmount: r.receivedAmount || 0, tdsAmount: r.tdsAmount || 0, deductionType: r.deductionType || '', otherDeduction: r.otherDeduction || 0, siteId: r.siteId ? String(r.siteId) : '', partyId: r.partyId ? String(r.partyId) : '', jobCode: r.jobCode || '', poNo: r.poNo || 'NA', workOrderNo: r.workOrder?.workOrderNo || r.workOrderNo || '', costCenter: r.costCenter || '', department: r.department || '', projectManager: r.projectManager || '' });
     setFormErrors({});
     setLines([{ id: 1, description: r.description || '', glAccount: '', quantity: 1, unitPrice: r.amount }]);
     setView('form');
@@ -216,7 +238,7 @@ export default function AccountsReceivable() {
       const payload = {
         invoiceNo: form.invoiceNo, client: form.client, clientCode: form.clientCode,
         invoiceRef: form.invoiceRef, description: form.description,
-        amount, taxCodeId: form.taxCodeId ? Number(form.taxCodeId) : null, tax: gst, totalAmount: grandTotal, dueDate: new Date(form.dueDate), status,
+        amount, taxCodeId: form.taxCodeId ? Number(form.taxCodeId) : null, tax: gst, totalAmount: grandTotal, invoiceDate: form.invoiceDate ? new Date(form.invoiceDate) : null, dueDate: new Date(form.dueDate), status,
         receivedAmount: Number(form.receivedAmount) || 0,
         tdsAmount: Number(form.tdsAmount) || 0,
         deductionType: form.deductionType || null,
@@ -260,7 +282,7 @@ export default function AccountsReceivable() {
   // Customer Outstanding report: group by client
   const customerOutstanding = useMemo(() => {
     const map = new Map<string, { client: string; clientCode: string | null; raised: number; received: number; deductions: number; outstanding: number; invoices: number }>();
-    for (const r of records) {
+    for (const r of dimFiltered) {
       const key = r.client || 'Unassigned';
       const entry = map.get(key) || { client: r.client, clientCode: r.clientCode, raised: 0, received: 0, deductions: 0, outstanding: 0, invoices: 0 };
       entry.raised += r.totalAmount || 0;
@@ -271,7 +293,7 @@ export default function AccountsReceivable() {
       map.set(key, entry);
     }
     return [...map.values()];
-  }, [records]);
+  }, [dimFiltered]);
 
   // Collection Ageing report: buckets 0-30 / 31-60 / 61-90 / 90+ by due date
   const ageingBuckets = useMemo(() => {
@@ -281,7 +303,7 @@ export default function AccountsReceivable() {
       { label: '61 - 90 Days', range: [61, 90] as const, color: '#f5a623', rows: [] as { invoiceNo: string; client: string; dueDate: string; amount: number }[] },
       { label: '90+ Days', range: [91, Infinity] as const, color: '#ff3d3d', rows: [] as { invoiceNo: string; client: string; dueDate: string; amount: number }[] },
     ];
-    for (const r of records) {
+    for (const r of dimFiltered) {
       const out = outstandingOf(r);
       if (out <= 0) continue;
       const days = daysOverdue(r);
@@ -289,7 +311,7 @@ export default function AccountsReceivable() {
       if (b) b.rows.push({ invoiceNo: r.invoiceNo, client: r.client, dueDate: r.dueDate?.split('T')[0] ?? '', amount: out });
     }
     return buckets;
-  }, [records]);
+  }, [dimFiltered]);
 
   if (loading) return <div className="flex items-center justify-center h-64"><Loader2 className="animate-spin text-[#f5a623]" size={24} /></div>;
 
@@ -413,6 +435,9 @@ export default function AccountsReceivable() {
             <FormField label="Invoice No" hint="Generated automatically when you save">
               <input value={form.invoiceNo} readOnly placeholder="Auto-generated on save" className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] opacity-60 placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
             </FormField>
+            <FormField label="Invoice Date" hint="Revenue is booked on this date">
+              <input type="date" value={form.invoiceDate} onChange={e => setField('invoiceDate', e.target.value)} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none" />
+            </FormField>
             <FormField label="Due Date" required error={formErrors.dueDate}>
               <input type="date" value={form.dueDate} onChange={e => setField('dueDate', e.target.value)} className="w-full bg-[#0a0d12] border border-[#252e3a] rounded-lg px-3 py-2.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none" />
             </FormField>
@@ -518,17 +543,14 @@ export default function AccountsReceivable() {
     <div className="space-y-4 p-6">
       <FilterBar
         filters={filters}
-        setFilter={setFilter}
-        options={{
-          sites: sites.map(s => ({ value: s.siteCode, label: s.siteCode, sublabel: s.name })),
-          jobs: jobs.map(j => ({ value: j.jobCode, label: j.jobCode, sublabel: j.siteName || j.description || '' })),
-          poNos: records.filter(r => r.poNo).map(r => ({ value: r.poNo!, label: r.poNo! })),
-          costCenters: [...new Set(records.map(r => r.costCenter).filter(Boolean))] as string[],
-          departments: [...new Set(records.map(r => r.department).filter(Boolean))] as string[],
-        }}
+        setFilter={setSiteFilter}
+        options={filterOptions}
         search={tc.search}
         setSearch={tc.setSearch}
         searchPlaceholder="Search invoice, client..."
+        extra={<FilterSelect label="Status" value={statusFilter === 'all' ? '' : statusFilter} onChange={v => setStatusFilter(v || 'all')} options={statuses.map(x => ({ value: x, label: x }))} placeholder="All status" />}
+        extraActive={statusFilter !== 'all'}
+        onClearExtra={() => setStatusFilter('all')}
       />
       <div className="grid grid-cols-3 gap-3">
         <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#ffab40]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Pending</div><div className="text-[20px] font-bold text-[#ffab40]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>₹{(totalPending / 100000).toFixed(2)} L</div></div>
@@ -611,16 +633,12 @@ export default function AccountsReceivable() {
         <div className="vc-panel-header">
           <ArrowDownCircle size={15} className="text-[#f5a623]" />
           <span className="text-[12px] font-semibold text-[#e2e8f0]">Accounts Receivable</span>
-          <span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-auto">{records.length} Invoices</span>
+          <span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-auto">{tc.total === records.length ? `${records.length} Invoices` : `${tc.total} of ${records.length} Invoices`}</span>
           <div className="flex items-center gap-2 ml-2">
             <button onClick={() => setImportOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Upload size={13} /> Import</button>
-            <ExportButton records={records} columns={AR_COLUMNS} filename="accounts-receivable" />
+            <ExportButton records={tc.filtered} columns={AR_COLUMNS} filename="accounts-receivable" />
           </div>
           <button onClick={openCreate} className="vc-btn-primary flex items-center gap-1.5 ml-2"><Plus size={13} /> New Invoice</button>
-        </div>
-        <div className="px-4 py-3 border-b border-[#252e3a] flex items-center gap-3 flex-wrap">
-          <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-3 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none appearance-none min-w-[130px]"><option value="all">All Status</option>{statuses.map(s => <option key={s} value={s}>{s}</option>)}</select>
-          {(tc.search || statusFilter !== 'all') && <button onClick={() => { tc.setSearch(''); setStatusFilter('all'); }} className="text-[11px] text-[#f5a623] hover:underline">Clear</button>}
         </div>
         <div className="overflow-x-auto"><div className="max-h-[480px] overflow-y-auto">
           <table className="w-full text-[11px]">

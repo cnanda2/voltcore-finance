@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
+import { requiredMissing } from '@/lib/required-fields'
 
 export const dynamic = 'force-dynamic'
 
@@ -21,10 +23,14 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-client-accounts')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const pdb = getDbForRequest(request)
     const { contacts, projects, opportunities, ...data } = body
+    const missing = requiredMissing(data, { name: 'client name', sector: 'sector' })
+    if (missing) return NextResponse.json({ success: false, error: missing }, { status: 400 })
     const record = await pdb.finClient.create({
       data: {
         ...data,
@@ -42,6 +48,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-client-accounts')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, contacts, projects, opportunities, ...data } = body
@@ -68,6 +76,8 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-client-accounts')
+  if (noAccess) return noAccess
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')

@@ -93,7 +93,13 @@ export default function ERPPage() {
   };
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
+    // Best-effort server logout: a network failure (e.g. dev server restarting)
+    // must not leave the user stuck in a logged-in UI.
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch (err) {
+      console.warn('Logout request failed; clearing local session anyway', err);
+    }
     localStorage.removeItem('erp_auth_user');
     clearTenantBrandingCache();
     setUserRole('admin');

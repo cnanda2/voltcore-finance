@@ -90,7 +90,7 @@ const CATEGORIES: Category[] = [
       { key: 'fin-work-orders', label: 'Work Orders' },
       { key: 'bank-cash', label: 'Bank & Cash' },
       { key: 'fin-bank-reconciliation', label: 'Bank Reconciliation' },
-      { key: 'taxation', label: 'GST / TDS' },
+      { key: 'gst-compliance', label: 'GST Compliance' },
       { key: 'tally-sync', label: 'Tally Sync' },
       { key: 'fin-profit-loss', label: 'Profit & Loss' },
       { key: 'financial-reports', label: 'Balance Sheet / Reports' },
@@ -99,15 +99,16 @@ const CATEGORIES: Category[] = [
   {
     id: 'petty-cash', label: 'Petty Cash', icon: Wallet,
     screens: [
+      // Same process order as the left nav.
       { key: 'fin-petty-cash-custodian', label: 'Custodian Dashboard' },
-      { key: 'fin-petty-cash', label: 'Vouchers' },
-      { key: 'fin-petty-cash-approval-queue', label: 'Approval Queue' },
-      { key: 'fin-petty-cash-replenishment', label: 'Replenishment' },
-      { key: 'fin-petty-cash-fund-allocation', label: 'Fund Allocation' },
-      { key: 'fin-fund-master', label: 'Fund Master' },
-      { key: 'fin-cash-request', label: 'Cash Requests' },
-      { key: 'fin-petty-cash-ledger', label: 'Ledger' },
-      { key: 'fin-petty-cash-reconciliation', label: 'Reconciliation' },
+      { key: 'fin-fund-master', label: '1. Fund Master' },
+      { key: 'fin-petty-cash-fund-allocation', label: '2. Fund Allocation' },
+      { key: 'fin-cash-request', label: '3. Cash Requests' },
+      { key: 'fin-petty-cash', label: '4. Vouchers' },
+      { key: 'fin-petty-cash-approval-queue', label: '5. Approval Queue' },
+      { key: 'fin-petty-cash-replenishment', label: '6. Replenishment' },
+      { key: 'fin-petty-cash-ledger', label: '7. Ledger' },
+      { key: 'fin-petty-cash-reconciliation', label: '8. Reconciliation' },
     ],
   },
   {

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { GL_ACCOUNTS } from '@/lib/gl-posting'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -237,6 +238,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
     return NextResponse.json({ success: true, data: posted })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error posting receipt:', error)
     if (error instanceof Error && (error.message.includes('no longer') || error.message.includes('Only draft'))) {
       return NextResponse.json({ success: false, error: error.message }, { status: 409 })

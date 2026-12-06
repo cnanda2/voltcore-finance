@@ -149,6 +149,8 @@ export default function SalesInvoiceDocument({ invoice, onClose }: { invoice: Sa
       <style>{`
         /* Keep everything inside the sheet on screen and in print */
         #sales-invoice-printable, #sales-invoice-printable * { box-sizing: border-box; }
+        /* On-screen preview shown at 90% so the whole sheet fits; print is full size. */
+        @media screen { #sales-invoice-printable { zoom: 0.9; } }
         #sales-invoice-printable table { table-layout: fixed; width: 100%; }
         #sales-invoice-printable td, #sales-invoice-printable th { overflow-wrap: anywhere; word-break: break-word; }
         @media print {

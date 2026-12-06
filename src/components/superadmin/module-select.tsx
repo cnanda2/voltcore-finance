@@ -77,7 +77,7 @@ export const FULL_MODULE_TREE: {
       { key: 'fin-bank-reconciliation', label: 'Bank Reconciliation' },
       { key: 'tally-sync',              label: 'Tally Sync' },
       { key: 'notifications-ultra',     label: 'Notifications Ultra' },
-      { key: 'taxation',                label: 'GST / TDS' },
+      { key: 'gst-compliance',          label: 'GST Compliance' },
       { key: 'fin-profit-loss',         label: 'Profit & Loss' },
       { key: 'financial-reports',       label: 'Financial Reports' },
     ],
@@ -136,6 +136,7 @@ export const FULL_MODULE_TREE: {
       { key: 'my-payslips',   label: 'My Payslips' },
       { key: 'my-documents',  label: 'My Documents' },
       { key: 'my-shifts',     label: 'My Shifts' },
+      { key: 'my-cash-requests', label: 'My Cash Requests' },
     ],
   },
 ];

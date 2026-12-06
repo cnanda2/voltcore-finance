@@ -1,17 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 import { allocateVoucherNo, getFinYear } from '@/lib/tally-sync-engine'
 import {
   postJournalEntry, GL_ACCOUNTS, checkPostedJournalEntry,
   findJournalEntryByReference, reverseJournalEntry,
 } from '@/lib/gl-posting'
+import { periodLockedBody, assertDateOpen, getLockDate } from '@/lib/fin-period-lock'
+import { requiredMissing } from '@/lib/required-fields'
 
 export const dynamic = 'force-dynamic'
 
 // Tally-style auto-posting: a posted sales invoice is Dr Accounts Receivable
 // (the party) and Cr Sales Revenue + Cr GST Payable, i.e. a Sales voucher in
 // Tally. Posting is skipped when the invoice carries no site (the GL helper
-// requires one) and never blocks the invoice write.
+// requires one). It runs inside the invoice's own transaction, so a posting
+// failure rolls the invoice back instead of leaving it out of the ledger.
 async function postSalesInvoiceGl(pdb: any, record: any) {
   const siteId = record.siteId ? Number(record.siteId) : null
   if (!siteId) return
@@ -21,8 +25,7 @@ async function postSalesInvoiceGl(pdb: any, record: any) {
   const tax = (Number(record.cgstAmount) || 0) + (Number(record.sgstAmount) || 0)
     + (Number(record.igstAmount) || 0) + (Number(record.cessAmount) || 0)
   const total = Number(record.totalAmount) || (taxable + tax)
-  try {
-    await postJournalEntry(pdb, {
+  await postJournalEntry(pdb, {
       prefix: 'JE-SINV',
       voucherType: 'Sales',
       entryDate: record.invoiceDate ? new Date(record.invoiceDate) : new Date(),
@@ -37,10 +40,6 @@ async function postSalesInvoiceGl(pdb: any, record: any) {
         ...(tax > 0 ? [{ accountCode: GL_ACCOUNTS.GST_PAYABLE, debit: 0, credit: tax }] : []),
       ],
     })
-  } catch (err) {
-    // A GL failure must never block the primary sales transaction.
-    console.error('Sales invoice GL posting failed:', err)
-  }
 }
 
 export async function GET(request: NextRequest) {
@@ -61,39 +60,56 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching tax invoices:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-tax-invoices')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const pdb = getDbForRequest(request)
     const { items, ...data } = body
-    if (!data.invoiceNo) {
-      const invDate = data.invoiceDate ? new Date(data.invoiceDate) : new Date()
-      data.invoiceNo = await allocateVoucherNo(pdb, getFinYear(invDate), 'SINV', 'SINV')
-    }
-    const record = await pdb.salesTaxInvoice.create({
-      data: {
-        ...data,
-        invoiceDate: new Date(data.invoiceDate),
-        dueDate: data.dueDate ? new Date(data.dueDate) : null,
-        poDate: data.poDate ? new Date(data.poDate) : null,
-        items: items?.length ? { create: items } : undefined,
-      },
-      include: { items: true },
+    const missing = requiredMissing(data, { customerId: 'customer', customerName: 'customer name', invoiceDate: 'invoice date' })
+    if (missing) return NextResponse.json({ success: false, error: missing }, { status: 400 })
+    const invoiceDate = new Date(data.invoiceDate)
+    if (Number.isNaN(invoiceDate.getTime())) return NextResponse.json({ success: false, error: 'Invalid invoice date' }, { status: 400 })
+    assertDateOpen(await getLockDate(pdb), invoiceDate, 'Invoices')
+    // Number, invoice and GL commit together: a failed save burns no invoice
+    // number (GST needs a continuous series) and leaves nothing half-posted.
+    const record = await pdb.$transaction(async (tx: any) => {
+      const invoiceNo = data.invoiceNo || await allocateVoucherNo(tx, getFinYear(invoiceDate), 'SINV', 'SINV')
+      const created = await tx.salesTaxInvoice.create({
+        data: {
+          ...data,
+          invoiceNo,
+          invoiceDate,
+          dueDate: data.dueDate ? new Date(data.dueDate) : null,
+          poDate: data.poDate ? new Date(data.poDate) : null,
+          updatedAt: new Date(),
+          items: items?.length ? { create: items } : undefined,
+        },
+        include: { items: true },
+      })
+      await postSalesInvoiceGl(tx, created)
+      return created
     })
-    await postSalesInvoiceGl(pdb, record)
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating tax invoice:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
 }
 
 export async function PUT(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-tax-invoices')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, items, ...data } = body
@@ -116,30 +132,38 @@ export async function PUT(request: NextRequest) {
       }
     }
 
-    // Replace items: delete existing, recreate
-    if (items) {
-      await pdb.salesTaxInvoiceItem.deleteMany({ where: { invoiceId: invId } })
-    }
-    const record = await pdb.salesTaxInvoice.update({
-      where: { id: invId },
-      data: {
-        ...data,
-        invoiceDate: data.invoiceDate ? new Date(data.invoiceDate) : undefined,
-        dueDate: data.dueDate ? new Date(data.dueDate) : null,
-        poDate: data.poDate ? new Date(data.poDate) : null,
-        items: items?.length ? { create: items } : undefined,
-      },
-      include: { items: true },
+    const record = await pdb.$transaction(async (tx: any) => {
+      // Replace items: delete existing, recreate
+      if (items) {
+        await tx.salesTaxInvoiceItem.deleteMany({ where: { invoiceId: invId } })
+      }
+      const updated = await tx.salesTaxInvoice.update({
+        where: { id: invId },
+        data: {
+          ...data,
+          invoiceDate: data.invoiceDate ? new Date(data.invoiceDate) : undefined,
+          dueDate: data.dueDate ? new Date(data.dueDate) : null,
+          poDate: data.poDate ? new Date(data.poDate) : null,
+          updatedAt: new Date(),
+          items: items?.length ? { create: items } : undefined,
+        },
+        include: { items: true },
+      })
+      await postSalesInvoiceGl(tx, updated)
+      return updated
     })
-    await postSalesInvoiceGl(pdb, record)
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating tax invoice:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
 }
 
 export async function DELETE(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-tax-invoices')
+  if (noAccess) return noAccess
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')
@@ -159,6 +183,8 @@ export async function DELETE(request: NextRequest) {
     await pdb.salesTaxInvoice.delete({ where: { id: invId } })
     return NextResponse.json({ success: true })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting tax invoice:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDbForRequest } from '@/lib/db';
+import { denyWithoutModule } from '@/lib/module-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,6 +24,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 }
 
 export async function POST(request: NextRequest, { params }: { params: Promise<{ clientId: string }> }) {
+  const noAccess = denyWithoutModule(request, 'sales-client-accounts');
+  if (noAccess) return noAccess;
   try {
     const { clientId } = await params;
     const body = await request.json();

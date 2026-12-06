@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getDbForRequest } from '@/lib/db';
+import { denyWithoutModule } from '@/lib/module-guard';
 
 export const dynamic = 'force-dynamic';
 
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ clientId: string; contactId: string }> }) {
+  const noAccess = denyWithoutModule(request, 'sales-client-accounts');
+  if (noAccess) return noAccess;
   try {
     const { clientId, contactId } = await params;
     const body = await request.json();
@@ -33,6 +36,8 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
 }
 
 export async function DELETE(request: NextRequest, { params }: { params: Promise<{ clientId: string; contactId: string }> }) {
+  const noAccess = denyWithoutModule(request, 'sales-client-accounts');
+  if (noAccess) return noAccess;
   try {
     const { clientId, contactId } = await params;
     const pdb = getDbForRequest(request);

@@ -3,6 +3,7 @@ import { getDbForRequest } from '@/lib/db'
 import { postJournalEntry, GL_ACCOUNTS, checkPostedJournalEntry, reverseJournalEntry } from '@/lib/gl-posting'
 import { assertPermission } from '@/lib/fin-rbac'
 import { nextSeriesCode, withCodeRetry, isBlank } from '@/lib/auto-number'
+import { periodLockedBody, assertDateOpen, getLockDate } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,6 +45,8 @@ export async function GET(request: NextRequest) {
     const records = await pdb.accountsReceivable.findMany({ orderBy: { dueDate: 'asc' }, include: { site: true, workOrder: true } })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching AR:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
@@ -97,31 +100,47 @@ export async function POST(request: NextRequest) {
       totalAmount: money(amount + tax.totalTax),
     })
     if (createData.dueDate) createData.dueDate = new Date(createData.dueDate)
-    const record = isBlank(createData.invoiceNo)
-      ? await withCodeRetry(() => nextSeriesCode(pdb, 'ar'), (invoiceNo) => pdb.accountsReceivable.create({ data: { ...createData, invoiceNo } }))
-      : await pdb.accountsReceivable.create({ data: createData })
-    await postJournalEntry(pdb, {
-      prefix: 'JE-AR-LEGACY',
-      voucherType: 'Journal',
-      entryDate: record.dueDate,
-      description: `AR Invoice ${record.invoiceNo}`,
-      reference: record.invoiceNo,
-      siteId: record.siteId,
-      jobCode: record.jobCode,
-      poNo: record.poNo,
-      costCenter: record.costCenter,
-      department: record.department,
-      projectManager: record.projectManager,
-      lines: [
-        { accountCode: GL_ACCOUNTS.ACCOUNTS_RECEIVABLE, debit: record.totalAmount, credit: 0 },
-        { accountCode: GL_ACCOUNTS.PROJECT_REVENUE, debit: 0, credit: record.amount },
-        ...(tax.totalTax > 0 && tax.taxCode?.outputAccountCode
-          ? [{ accountCode: tax.taxCode.outputAccountCode, debit: 0, credit: tax.totalTax }]
-          : []),
-      ],
+    // Revenue is recognised on the invoice date (defaults to today), not the due date.
+    createData.invoiceDate = createData.invoiceDate ? new Date(createData.invoiceDate) : new Date()
+    if (Number.isNaN(createData.invoiceDate.getTime())) {
+      return NextResponse.json({ success: false, error: 'Invalid invoice date' }, { status: 400 })
+    }
+    assertDateOpen(await getLockDate(pdb), createData.invoiceDate, 'Invoices')
+    // Invoice + GL posting commit together: a posting failure must not leave
+    // an invoice in AR that the ledger doesn't know about. Each retry (on an
+    // invoice-number clash) is a fresh transaction — a unique violation aborts
+    // the Postgres transaction it happens in.
+    const createWithGl = (invoiceNo: string) => pdb.$transaction(async (tx: any) => {
+      const record = await tx.accountsReceivable.create({ data: { ...createData, invoiceNo } })
+      await postJournalEntry(tx, {
+        prefix: 'JE-AR-LEGACY',
+        voucherType: 'Journal',
+        entryDate: record.invoiceDate ?? record.dueDate,
+        description: `AR Invoice ${record.invoiceNo}`,
+        reference: record.invoiceNo,
+        siteId: record.siteId,
+        jobCode: record.jobCode,
+        poNo: record.poNo,
+        costCenter: record.costCenter,
+        department: record.department,
+        projectManager: record.projectManager,
+        lines: [
+          { accountCode: GL_ACCOUNTS.ACCOUNTS_RECEIVABLE, debit: record.totalAmount, credit: 0 },
+          { accountCode: GL_ACCOUNTS.PROJECT_REVENUE, debit: 0, credit: record.amount },
+          ...(tax.totalTax > 0 && tax.taxCode?.outputAccountCode
+            ? [{ accountCode: tax.taxCode.outputAccountCode, debit: 0, credit: tax.totalTax }]
+            : []),
+        ],
+      })
+      return record
     })
+    const record = isBlank(createData.invoiceNo)
+      ? await withCodeRetry(() => nextSeriesCode(pdb, 'ar'), createWithGl)
+      : await createWithGl(String(createData.invoiceNo))
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating AR record:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
@@ -195,6 +214,7 @@ export async function PUT(request: NextRequest) {
       totalAmount: money(amount + tax.totalTax),
     })
     if (data.dueDate) data.dueDate = new Date(data.dueDate)
+    if (data.invoiceDate !== undefined) data.invoiceDate = data.invoiceDate ? new Date(data.invoiceDate) : null
     // Capture the pre-update state so we can post the GL entry for only the
     // *delta* in receivedAmount — this route also handles unrelated field
     // edits (remarks, status, etc.), and receivedAmount can be resent
@@ -229,6 +249,8 @@ export async function PUT(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating AR record:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
@@ -279,6 +301,8 @@ export async function DELETE(request: NextRequest) {
     await pdb.accountsReceivable.delete({ where: { id: Number(id) } })
     return NextResponse.json({ success: true })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting AR record:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

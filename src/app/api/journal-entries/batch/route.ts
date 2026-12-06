@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { validateJournalDimensions } from '@/lib/fin-journal-dimensions'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 const INCLUDE = { lines: { include: { account: true } } }
 
@@ -41,8 +42,10 @@ export async function PUT(request: NextRequest) {
     const pdb = getDbForRequest(request)
     const existing = await pdb.finJournalEntry.findFirst({ where: { entryNo } })
     if (!existing) return NextResponse.json({ success: false, error: 'Entry not found' }, { status: 404 })
-    if (existing.status === 'Posted') {
-      return NextResponse.json({ success: false, error: 'Cannot edit a Posted journal entry — it has already been approved and reconciled to the GL' }, { status: 400 })
+    // Same rule as PUT /api/journal-entries: Pending is under review, Posted /
+    // Reversed are already in the books.
+    if (!['Draft', 'Rejected'].includes(existing.status)) {
+      return NextResponse.json({ success: false, error: `Cannot edit a ${existing.status} journal entry — only Draft or Rejected entries can be changed` }, { status: 409 })
     }
     const dimensions = await validateJournalDimensions(pdb, { ...existing, ...base })
     if ('error' in dimensions) return NextResponse.json({ success: false, error: dimensions.error }, { status: 400 })
@@ -102,6 +105,8 @@ export async function PUT(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: flatten(entry) })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error batch updating journal entries:', error)
     return NextResponse.json({ success: false, error: 'Failed to update entries' }, { status: 500 })
   }

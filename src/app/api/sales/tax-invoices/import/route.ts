@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 import * as XLSX from 'xlsx'
 
 export const dynamic = 'force-dynamic'
@@ -60,6 +61,8 @@ function numberToWords(num: number): string {
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-tax-invoices')
+  if (noAccess) return noAccess
   try {
     const pdb = getDbForRequest(request)
     const formData = await request.formData()

@@ -1,8 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { assertPermission } from '@/lib/fin-rbac'
 import { nextAccountCode, withCodeRetry, isBlank } from '@/lib/auto-number'
 
 export const dynamic = 'force-dynamic'
+
+// Changing the chart of accounts reshapes every ledger and report, so writes
+// need the Finance Admin permission (tenant admins pass via the Admin bypass).
+async function denyCoaChange(request: NextRequest, code: string) {
+  const actor = request.cookies.get('erp_user_email')?.value || request.headers.get('x-actor-email') || ''
+  const decision = await assertPermission(getDbForRequest(request), actor, code, { request, module: 'Admin', entityId: 'coa' })
+  return decision.allowed ? null : NextResponse.json({ success: false, error: decision.reason || 'Not allowed to change the chart of accounts' }, { status: 403 })
+}
 
 // ── Chart of Accounts: hierarchical tree (parentId + sortOrder) ─────
 // GET   -> flat records (each carries parentId for the client to build a tree)
@@ -25,6 +34,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = await denyCoaChange(request, 'ADMIN_CREATE')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { accountCode, name, group, type, parentId, taxApplicable, description } = body
@@ -65,6 +76,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const noAccess = await denyCoaChange(request, 'ADMIN_EDIT')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, name, group, type, taxApplicable, isActive, description } = body
@@ -90,6 +103,8 @@ export async function PUT(request: NextRequest) {
 
 // PATCH — drag-and-drop move. body: { id, parentId: number|null, sortOrder }
 export async function PATCH(request: NextRequest) {
+  const noAccess = await denyCoaChange(request, 'ADMIN_EDIT')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, parentId, sortOrder } = body
@@ -127,6 +142,8 @@ export async function PATCH(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const noAccess = await denyCoaChange(request, 'ADMIN_DELETE')
+  if (noAccess) return noAccess
   try {
     const { searchParams } = new URL(request.url)
     const ids = (searchParams.get('ids') || searchParams.get('id') || '').split(',').map(Number).filter((n) => !isNaN(n))

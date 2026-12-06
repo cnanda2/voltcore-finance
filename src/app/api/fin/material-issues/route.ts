@@ -155,11 +155,11 @@ export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
     const actor = actorFor(request)
-    const denied = await assertPermission(pdb, actor, 'Inventory_VIEW', { request, module: 'Inventory' })
+    const denied = await assertPermission(pdb, actor, 'INVENTORY_VIEW', { request, module: 'Inventory' })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed' }, { status: 403 })
 
     const where: any = {}
-    const scope = await getPermittedSiteScope(pdb, actor, 'Inventory_VIEW')
+    const scope = await getPermittedSiteScope(pdb, actor, 'INVENTORY_VIEW')
     if (!scope.allSites) {
       if (scope.siteCodes.length === 0) {
         return NextResponse.json({ success: false, error: 'No permitted sites for material issues' }, { status: 403 })
@@ -196,7 +196,7 @@ export async function POST(request: NextRequest) {
     const actor = actorFor(request, body)
     const siteId = body.siteId ? Number(body.siteId) : null
     const siteCode = await resolveSiteCode(pdb, body.siteCode, siteId)
-    const denied = await assertScoped(pdb, request, actor, 'Inventory_CREATE', siteCode)
+    const denied = await assertScoped(pdb, request, actor, 'INVENTORY_CREATE', siteCode)
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to post material issues' }, { status: 403 })
 
     const rate = Number(body.rate) || 0
@@ -249,7 +249,7 @@ export async function PUT(request: NextRequest) {
     const existing = await pdb.finMaterialIssue.findUnique({ where: { id: Number(id) } })
     if (!existing) return NextResponse.json({ success: false, error: 'Material issue not found' }, { status: 404 })
 
-    const denied = await assertScoped(pdb, request, actor, 'Inventory_EDIT', existing.siteCode, String(id))
+    const denied = await assertScoped(pdb, request, actor, 'INVENTORY_EDIT', existing.siteCode, String(id))
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to edit material issues' }, { status: 403 })
 
     if (data.status !== undefined && !['Draft', 'Posted', 'Reversed'].includes(data.status)) {
@@ -297,7 +297,7 @@ export async function PUT(request: NextRequest) {
     }
 
     if (update.siteCode !== undefined && update.siteCode !== existing.siteCode) {
-      const siteDenied = await assertScoped(pdb, request, actor, 'Inventory_EDIT', update.siteCode, String(id))
+      const siteDenied = await assertScoped(pdb, request, actor, 'INVENTORY_EDIT', update.siteCode, String(id))
       if (!siteDenied.allowed) return NextResponse.json({ success: false, error: siteDenied.reason || 'Not allowed for the target site' }, { status: 403 })
     }
 
@@ -348,7 +348,7 @@ export async function DELETE(request: NextRequest) {
 
       const sites = [...new Set(records.map((r) => r.siteCode))]
       for (const site of sites) {
-        const denied = await assertScoped(pdb, request, actor, 'Inventory_DELETE', site, list.join(','))
+        const denied = await assertScoped(pdb, request, actor, 'INVENTORY_DELETE', site, list.join(','))
         if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to delete material issues' }, { status: 403 })
       }
 
@@ -369,7 +369,7 @@ export async function DELETE(request: NextRequest) {
     const rec = await pdb.finMaterialIssue.findUnique({ where: { id: Number(id) } })
     if (!rec) return NextResponse.json({ success: false, error: 'Material issue not found' }, { status: 404 })
 
-    const denied = await assertScoped(pdb, request, actor, 'Inventory_DELETE', rec.siteCode, id)
+    const denied = await assertScoped(pdb, request, actor, 'INVENTORY_DELETE', rec.siteCode, id)
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to delete material issues' }, { status: 403 })
 
     await pdb.$transaction(async (tx: any) => {

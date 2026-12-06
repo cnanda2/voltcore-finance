@@ -4,6 +4,7 @@ import { postJournalEntry, GL_ACCOUNTS, checkPostedJournalEntry, reverseJournalE
 import { assertPermission } from '@/lib/fin-rbac'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
 import { nextSeriesCode, withCodeRetry } from '@/lib/auto-number'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -148,6 +149,8 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching AP:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
@@ -212,7 +215,8 @@ export async function POST(request: NextRequest) {
       await postJournalEntry(tx, {
         prefix: 'JE-AP',
         voucherType: 'Journal',
-        entryDate: created.dueDate,
+        // The liability arises on the supplier's bill date, not when it falls due.
+        entryDate: created.billDate ?? created.dueDate,
         description: `AP Bill ${created.billNo} - ${created.vendor}`,
         reference: created.billNo,
         siteId: created.siteId,
@@ -253,6 +257,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating AP record:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
@@ -402,6 +408,8 @@ export async function PUT(request: NextRequest) {
     }
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating AP record:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
@@ -433,6 +441,8 @@ export async function DELETE(request: NextRequest) {
     await pdb.accountsPayable.delete({ where: { id: Number(id) } })
     return NextResponse.json({ success: true })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting AP record:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

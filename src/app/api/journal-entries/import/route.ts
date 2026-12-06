@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -85,6 +86,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, summary: { totalRows: records.length, created, updated: 0, skipped, errors }, errorRows: errorRows.slice(0, 20) })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     return NextResponse.json({ success: false, error: (error as Error).message || 'Import failed' }, { status: 500 })
   }
 }

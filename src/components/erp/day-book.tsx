@@ -1,43 +1,35 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import { BookOpen, AlertCircle, Search } from 'lucide-react';
 import TallyImportBar from './_tally-import-bar';
-import {
-  fetchLatestTallyImport, parseTallyDate, isPurchaseRow, isoDay, inr,
-  type TallyImport, type DayBookRecord,
-} from '@/lib/tally-report-client';
+import { parseTallyDate, rowGroup, isoDay, inr } from '@/lib/tally-report-client';
+import { useDayBookSources, SourceToggle, SourceBadge, AddVoucherMenu, VoucherModal } from './_day-book-sources';
+
+const ACCENT = '#a78bfa';
 
 type Tab = 'sales' | 'purchases' | 'all';
 
 export default function DayBook() {
-  const [data, setData] = useState<TallyImport<DayBookRecord> | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const { tally: data, records, counts: sourceCounts, loading, error, load, source, setSource } = useDayBookSources();
+  const [adding, setAdding] = useState<'sales' | 'purchase' | null>(null);
   const [tab, setTab] = useState<Tab>('sales');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [search, setSearch] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try { setData(await fetchLatestTallyImport<DayBookRecord>('DayBook')); setError(''); }
-    catch (e: any) { setError(e?.message || 'Failed to load'); }
-    finally { setLoading(false); }
-  }, []);
-  useEffect(() => { load(); }, [load]);
-
-  const rows = useMemo(() => (data?.records ?? []).map((r, i) => {
+  // Newest first, like Tally's Day Book for a period.
+  const rows = useMemo(() => records.map((r, i) => {
     const d = parseTallyDate(r.date);
-    return { ...r, key: i, iso: d ? isoDay(d) : '', debit: Number(r.debit) || 0, credit: Number(r.credit) || 0, purchase: isPurchaseRow(r) };
-  }), [data]);
+    return { ...r, key: i, iso: d ? isoDay(d) : '', debit: Number(r.debit) || 0, credit: Number(r.credit) || 0, group: rowGroup(r) };
+  }).sort((a, b) => b.iso.localeCompare(a.iso)), [records]);
 
-  const counts = useMemo(() => ({ sales: rows.filter(r => !r.purchase).length, purchases: rows.filter(r => r.purchase).length, all: rows.length }), [rows]);
+  const counts = useMemo(() => ({ sales: rows.filter(r => r.group === 'sales').length, purchases: rows.filter(r => r.group === 'purchase').length, all: rows.length }), [rows]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows.filter(r =>
-      (tab === 'all' || (tab === 'purchases') === r.purchase)
+      (tab === 'all' || (tab === 'purchases' ? r.group === 'purchase' : r.group === 'sales'))
       && (!from || (r.iso && r.iso >= from))
       && (!to || (r.iso && r.iso <= to))
       && (!q || `${r.particulars} ${r.vchNo} ${r.vchType}`.toLowerCase().includes(q)),
@@ -62,9 +54,14 @@ export default function DayBook() {
         <div className="w-9 h-9 bg-[#a78bfa]/10 rounded-xl flex items-center justify-center"><BookOpen size={18} className="text-[#a78bfa]" /></div>
         <div>
           <h2 className="text-[16px] font-bold text-[#e2e8f0]">Day Book</h2>
-          <p className="text-[11px] text-[#5a6878]">Voucher-by-voucher listing from the Tally Day Book export</p>
+          <p className="text-[11px] text-[#5a6878]">Every voucher posted in the ERP, plus the Tally Day Book import</p>
+        </div>
+        <div className="ml-auto flex items-center gap-2">
+          <SourceToggle source={source} setSource={setSource} counts={sourceCounts} accent={ACCENT} />
+          <AddVoucherMenu accent={ACCENT} onAdd={setAdding} />
         </div>
       </div>
+      {adding && <VoucherModal mode={adding} onClose={() => setAdding(null)} onSaved={() => { setAdding(null); load(); }} />}
 
       <TallyImportBar type="DayBook" label="Day Book" current={data} onImported={load} onRefresh={load} />
 
@@ -92,30 +89,31 @@ export default function DayBook() {
         <div className="overflow-x-auto max-h-[60vh] overflow-y-auto">
           <table className="w-full text-[11px]">
             <thead className="sticky top-0"><tr className="border-b border-[#252e3a] bg-[#0a0d12]">
-              {['Date', 'Particulars', 'Vch Type', 'Vch No.', 'Debit', 'Credit'].map((h, i) => (
-                <th key={h} className={`px-3 py-3 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px] ${i >= 4 ? 'text-right' : 'text-left'}`}>{h}</th>
+              {['Date', 'Particulars', 'Vch Type', 'Vch No.', 'Source', 'Debit', 'Credit'].map((h, i) => (
+                <th key={h} className={`px-3 py-3 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px] ${i >= 5 ? 'text-right' : 'text-left'}`}>{h}</th>
               ))}
             </tr></thead>
             <tbody className="divide-y divide-[#1a2028]">
               {visible.map(r => (
                 <tr key={r.key} className="hover:bg-[#141920]">
                   <td className="py-2 px-3 text-[#8899aa] whitespace-nowrap">{r.iso || r.date}</td>
-                  <td className="py-2 px-3 text-[#e2e8f0] font-medium">{r.particulars}</td>
+                  <td className="py-2 px-3 text-[#e2e8f0] font-medium" title={r.narration || undefined}>{r.particulars}</td>
                   <td className="py-2 px-3 text-[#8899aa]">{r.vchType || '—'}</td>
-                  <td className="py-2 px-3 font-mono text-[#8899aa]">{r.vchNo || '—'}</td>
+                  <td className="py-2 px-3 font-mono text-[#8899aa]" title={r.entryNo ? `GL entry ${r.entryNo}` : undefined}>{r.vchNo || '—'}</td>
+                  <td className="py-2 px-3"><SourceBadge source={r.source} /></td>
                   <td className="py-2 px-3 text-right font-mono text-[#e2e8f0]">{r.debit ? inr(r.debit) : ''}</td>
                   <td className="py-2 px-3 text-right font-mono text-[#e2e8f0]">{r.credit ? inr(r.credit) : ''}</td>
                 </tr>
               ))}
               {visible.length === 0 && (
-                <tr><td colSpan={6} className="py-12 text-center text-[#5a6878]">
-                  {rows.length === 0 ? 'No Day Book imported yet. Export it from Tally as Excel and import it above.' : 'No vouchers match the filters.'}
+                <tr><td colSpan={7} className="py-12 text-center text-[#5a6878]">
+                  {rows.length === 0 ? 'No vouchers yet. Add one with + Voucher, or import the Tally Day Book above.' : 'No vouchers match the filters.'}
                 </td></tr>
               )}
             </tbody>
             {visible.length > 0 && (
               <tfoot className="sticky bottom-0"><tr className="border-t-2 border-[#2e3a48] bg-[#0f1318] font-bold">
-                <td colSpan={4} className="py-2.5 px-3 text-[#e2e8f0]">Total ({visible.length} vouchers)</td>
+                <td colSpan={5} className="py-2.5 px-3 text-[#e2e8f0]">Total ({visible.length} vouchers)</td>
                 <td className="py-2.5 px-3 text-right font-mono text-[#e2e8f0]">{inr(totalDebit)}</td>
                 <td className="py-2.5 px-3 text-right font-mono text-[#e2e8f0]">{inr(totalCredit)}</td>
               </tr></tfoot>

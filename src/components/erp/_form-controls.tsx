@@ -77,7 +77,7 @@ export interface SearchableOption {
 }
 
 export function SearchableSelect({
-  value, onChange, options, placeholder = 'Select...', emptyText = 'No matches', clearable = true, disabled,
+  value, onChange, options, placeholder = 'Select...', emptyText = 'No matches', clearable = true, disabled, compact = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -86,6 +86,8 @@ export function SearchableSelect({
   emptyText?: string;
   clearable?: boolean;
   disabled?: boolean;
+  /** Smaller trigger for filter bars; the menu grows wider than the trigger so long labels stay readable. */
+  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -137,7 +139,8 @@ export function SearchableSelect({
         type="button"
         disabled={disabled}
         onClick={toggleOpen}
-        className="vc-input flex items-center justify-between gap-2 text-left disabled:opacity-50 disabled:cursor-not-allowed"
+        title={selected ? [selected.label, selected.sublabel].filter(Boolean).join(' — ') : undefined}
+        className={`vc-input w-full flex items-center justify-between gap-2 text-left disabled:opacity-50 disabled:cursor-not-allowed ${compact ? 'py-1.5! px-2.5! text-[11px]!' : ''}`}
       >
         <span className={selected ? 'text-[#e2e8f0] truncate' : 'text-[#5a6878] truncate'}>
           {selected ? selected.label : placeholder}
@@ -158,7 +161,7 @@ export function SearchableSelect({
       </button>
 
       {open && (
-        <div className="absolute z-30 mt-1 w-full bg-[#161c24] border border-[#2e3a48] rounded-lg shadow-xl overflow-hidden">
+        <div className={`absolute z-50 mt-1 bg-[#161c24] ${compact ? 'left-0 min-w-full w-max max-w-[300px]' : 'w-full'} border border-[#2e3a48] rounded-lg shadow-xl overflow-hidden`}>
           <div className="flex items-center gap-2 px-2.5 py-2 border-b border-[#252e3a]">
             <Search size={12} className="text-[#5a6878] shrink-0" />
             <input

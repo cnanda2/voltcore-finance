@@ -3,6 +3,7 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { validateJournalDimensions } from '@/lib/fin-journal-dimensions'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,6 +55,8 @@ export async function GET(request: NextRequest) {
     const records = entries.flatMap(flatten)
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching journal entries:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
@@ -136,10 +139,14 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: flatten(entry) }, { status: 201 })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating journal entry:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
 }
+
+const EDITABLE_STATUSES = ['Draft', 'Rejected']
 
 export async function PUT(request: NextRequest) {
   try {
@@ -149,10 +156,16 @@ export async function PUT(request: NextRequest) {
     const pdb = getDbForRequest(request)
     const existing = await pdb.finJournalEntry.findUnique({
       where: { id: Number(id) },
-      select: { siteId: true, jobCode: true, poNo: true, costCenter: true, department: true, projectManager: true },
+      select: { status: true, siteId: true, jobCode: true, poNo: true, costCenter: true, department: true, projectManager: true },
     })
     if (!existing) return NextResponse.json({ success: false, error: 'Entry not found' }, { status: 404 })
-    const dimensions = await validateJournalDimensions(pdb, { ...existing, ...data })
+    // Only unsubmitted work may change: a Pending entry is under review and a
+    // Posted / Reversed one is already in the books (correct it by reversal).
+    if (!EDITABLE_STATUSES.includes(existing.status)) {
+      return NextResponse.json({ success: false, error: `Cannot edit a ${existing.status} journal entry — only Draft or Rejected entries can be changed` }, { status: 409 })
+    }
+    const { status: _status, ...existingDims } = existing
+    const dimensions = await validateJournalDimensions(pdb, { ...existingDims, ...data })
     if ('error' in dimensions) return NextResponse.json({ success: false, error: dimensions.error }, { status: 400 })
     const denied = await assertPermission(pdb, body.actor || '', 'GL_EDIT', { request, module: 'GL', entityId: String(id), siteCode: dimensions.site.siteCode })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to edit journal entries' }, { status: 403 })
@@ -189,6 +202,8 @@ export async function PUT(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: flatten(entry) })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating journal entry:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
@@ -206,8 +221,8 @@ export async function DELETE(request: NextRequest) {
     // multi-line entry can't be left unbalanced by deleting a single line.
     const line = await pdb.finJournalLine.findUnique({ where: { id: Number(id) }, include: { entry: { select: { id: true, status: true, siteId: true } } } })
     if (!line) return NextResponse.json({ success: false, error: 'Entry not found' }, { status: 404 })
-    if (line.entry.status === 'Posted') {
-      return NextResponse.json({ success: false, error: 'Cannot delete a Posted journal entry — it has already been approved and reconciled to the GL' }, { status: 400 })
+    if (line.entry.status === 'Posted' || line.entry.status === 'Reversed') {
+      return NextResponse.json({ success: false, error: `Cannot delete a ${line.entry.status} journal entry — it is already in the books; reverse it instead` }, { status: 400 })
     }
     const site = line.entry.siteId ? await pdb.finSite.findUnique({ where: { id: line.entry.siteId } }) : null
     const denied = await assertPermission(pdb, actor, 'GL_DELETE', { request, module: 'GL', entityId: String(line.entryId), siteCode: site?.siteCode ?? null })
@@ -215,6 +230,8 @@ export async function DELETE(request: NextRequest) {
     await pdb.finJournalEntry.delete({ where: { id: line.entryId } })
     return NextResponse.json({ success: true })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting journal entry:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

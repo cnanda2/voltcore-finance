@@ -20,7 +20,8 @@ import {
   Wallet, FileSpreadsheet, ReceiptIndianRupee, BadgeIndianRupee, CircleDollarSign, Undo2,
   ArrowRightLeft, HandCoins, RefreshCw, AlertTriangle, Award, Download, Fingerprint, Shield, Trash2,
   UserCircle, UserCheck, UserX, FolderOpen, Megaphone, User, Send, Plane, ListChecks,
-  LogIn, Layers, BadgePercent, ShieldCheck, Recycle
+  LogIn, Layers, BadgePercent, ShieldCheck, Recycle,
+  FileStack, Repeat, Globe, Lock, Building, FileCheck2
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, React.ElementType> = {
@@ -33,6 +34,7 @@ const ICON_MAP: Record<string, React.ElementType> = {
   BadgeIndianRupee, CircleDollarSign, Undo2, ArrowRightLeft, HandCoins, Award, Download,
   Fingerprint, Shield, Trash2, UserCircle, UserCheck, UserX, FolderOpen, Megaphone, Bell, User,
   AlertTriangle, Send, Plane, ListChecks, LogIn, Layers, BadgePercent, ShieldCheck, Recycle,
+  FileStack, Repeat, Globe, Lock, Building, FileCheck2,
 };
 
 const NO_CREATE_MODULES = ['dashboard', 'reports', 'settings', 'hrms', 'employee-analytics', 'timesheet', 'finance-dashboard', 'fin-payments', 'financial-reports', 'fin-client-follow-up', 'trash'];

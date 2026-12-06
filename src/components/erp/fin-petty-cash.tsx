@@ -9,6 +9,7 @@ import { useTableControls, SearchInput, PaginationBar } from './_table-controls'
 import { ExportButton, type ExportColumn } from './_import-export';
 import ImportWizard, { type ImportField } from './_import-wizard';
 import { getCurrentUserEmail } from '@/lib/current-user';
+import { EXPENSE_HEADS } from '@/lib/petty-cash-heads';
 
 interface PartyRef { id: number; name: string; code: string; }
 interface SiteRef { id: number; name: string; code: string; siteCode?: string; responsiblePerson?: string | null; }
@@ -37,7 +38,6 @@ interface PoOption { id: number; poNo: string; vendorName: string; totalAmount: 
 interface ExpenseOption { id: number; claimNo: string; expenseType: string; totalAmount: number; siteName: string; }
 interface JobOption { id: number; jobCode: string; description: string | null; siteId: number | null; siteName: string; }
 
-const EXPENSE_HEADS = ['STATIONERY EXPENSES', 'OFFICE MATERIAL', 'FUEL EXPENSES', 'TRAVEL EXPENSES', 'FOOD & SNACKES', 'ROOM RENT', 'MEDICAL EXPENSES', 'TOOLS AND TACKLES', 'REPAIR & MAINTENANCE', 'ADVANCE', 'MISCELLANEOUS', 'SITE FUND', 'HO FUND', 'OTHER'];
 
 const EMPTY: FormData = {
   voucherNo: '', date: new Date().toISOString().split('T')[0], description: '', amount: 0, type: 'Debit',

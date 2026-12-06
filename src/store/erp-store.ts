@@ -9,12 +9,12 @@ export const MODULE_TREE: Record<string, string[]> = {
   procurement: ['procurement', 'procurement-pr', 'procurement-rfq', 'procurement-po-register', 'procurement-material-tracking', 'po-approval-stepper', 'rfq-comparison-matrix', 'grn-3way-match'],
   // Legacy alias: the old "Finance" menu was merged into "Finance & Accounts".
   // Kept so accounts whose saved grants still say 'finance' keep their access.
-  finance: ['finance', 'finance-accounts', 'finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'journal-entries', 'bank-cash', 'fin-bank-reconciliation', 'taxation', 'budget', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'notifications-ultra', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups'],
+  finance: ['finance', 'finance-accounts', 'finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'journal-entries', 'bank-cash', 'fin-bank-reconciliation', 'taxation', 'budget', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'notifications-ultra', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-transaction-lock', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
   sales: ['sales', 'sales-tax-invoices', 'sales-orders', 'sales-quotations', 'fin-credit-notes', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-revenue-forecast', 'sales-client-accounts', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors'],
   projects: ['projects', 'project-list', 'project-hierarchy', 'budget', 'boq-entry', 'job-progress', 'sites', 'scrap-entry'],
   assets: ['assets', 'equipment', 'permits', 'safety'],
   // A dedicated "self-service" group for employees
-  'self-service': ['my-dashboard', 'my-attendance', 'my-leave', 'my-tours', 'my-requests', 'my-profile', 'my-notices', 'my-payslips', 'my-documents', 'my-shifts'],
+  'self-service': ['my-dashboard', 'my-attendance', 'my-leave', 'my-tours', 'my-requests', 'my-profile', 'my-notices', 'my-payslips', 'my-documents', 'my-shifts', 'my-cash-requests'],
   system: ['system', 'reports', 'settings', 'user-management', 'onboarding-approvals', 'requests', 'notice-board'],
   reports: ['reports', 'report-manpower', 'report-attendance', 'report-payroll', 'report-leave', 'report-tour', 'report-late-fine', 'report-onboarding', 'report-turnover', 'report-training', 'report-notices', 'report-dispatch'],
   // Category groups (like HRMS / Organization)
@@ -22,7 +22,7 @@ export const MODULE_TREE: Record<string, string[]> = {
   'master-setup': ['fin-sites', 'fin-jobs', 'fin-items', 'fin-clients', 'procurement-vendors', 'employees'],
   inventory: ['site-store', 'material-receipt', 'material-issue-wip', 'stock-ledger', 'scrap-entry'],
   'sales-billing': ['sales-orders', 'sales-quotations', 'ra-work-slider', 'sales-tax-invoices', 'receipt-entry', 'fin-credit-notes', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-client-accounts'],
-  'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups'],
+  'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-transaction-lock', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
   'petty-cash': ['fin-petty-cash-custodian', 'fin-petty-cash', 'fin-petty-cash-approval-queue', 'fin-petty-cash-replenishment', 'fin-petty-cash-fund-allocation', 'fin-petty-cash-ledger', 'fin-petty-cash-reconciliation', 'fin-fund-master', 'fin-cash-request'],
   mis: ['report-drilldown', 'po-cost-tree', 'customer-profitability', 'budget'],
 }
@@ -102,6 +102,9 @@ export type ModuleId =
    // Tally-style registers and vouchers
    | 'quick-sales-entry' | 'sales-register' | 'day-book' | 'sundry-debtors-creditors'
    | 'debit-note' | 'contra-voucher' | 'quick-purchase-entry' | 'account-groups'
+   // Accountant tools
+   | 'fin-journal-templates' | 'fin-recurring-journals' | 'fin-transaction-lock'
+   | 'fin-fixed-assets' | 'gst-returns' | 'gst-payments' | 'gst-compliance'
   // Projects sub-modules
   | 'project-list'
   | 'project-hierarchy'
@@ -129,6 +132,7 @@ export type ModuleId =
   | 'my-payslips'
   | 'my-documents'
   | 'my-shifts'
+  | 'my-cash-requests'
   // Admin requests view
   | 'requests'
   | 'notice-board'
@@ -271,6 +275,9 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'create-journal-entry', icon: 'FilePlus', label: 'Create Journal Entry', section: 'General Ledger' },
     { id: 'account-groups', icon: 'Layers', label: 'Account Groups', section: 'General Ledger' },
     { id: 'contra-voucher', icon: 'ArrowRightLeft', label: 'Contra Voucher', section: 'General Ledger' },
+    { id: 'fin-journal-templates', icon: 'FileStack', label: 'Journal Templates', section: 'General Ledger' },
+    { id: 'fin-recurring-journals', icon: 'Repeat', label: 'Recurring Journals', section: 'General Ledger' },
+    { id: 'fin-transaction-lock', icon: 'Lock', label: 'Transaction Locking', section: 'General Ledger' },
     { id: 'debit-note', icon: 'Receipt', label: 'Debit Note', section: 'Accounts Payable' },
     { id: 'quick-purchase-entry', icon: 'ShoppingBag', label: 'Quick Purchase Entry', section: 'Accounts Payable' },
 
@@ -286,26 +293,26 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'fin-bank-reconciliation', icon: 'Scale', label: 'Bank Reconciliation', section: 'Bank & Cash' },
     { id: 'tally-sync', icon: 'Plug', label: 'Tally Sync', section: 'Tally Integration' },
 
-    { id: 'fin-expense-claims', icon: 'Wallet', label: 'Expense Claims', section: 'Expense Management' },
-    { id: 'fin-site-expenses', icon: 'FileSpreadsheet', label: 'Site Expenses', section: 'Expense Management' },
+    // fin-assets excluded per request - do not disturb Assets module.
+    // Fixed asset accounting lives in its own Finance screen instead:
+    { id: 'fin-fixed-assets', icon: 'Building', label: 'Fixed Assets', section: 'Fixed Assets' },
 
-    // fin-assets excluded per request - do not disturb Assets module
-
-    { id: 'taxation', icon: 'Scale', label: 'GST / TDS', section: 'Compliance' },
+    { id: 'gst-compliance', icon: 'ShieldCheck', label: 'GST Compliance', section: 'GST Compliance' },
 
     { id: 'fin-profit-loss', icon: 'TrendingUp', label: 'Profit & Loss', section: 'Reports & Analysis' },
     { id: 'financial-reports', icon: 'PieChart', label: 'Financial Reports', section: 'Reports & Analysis' },
   ],
   'petty-cash': [
-    { id: 'fin-fund-master', icon: 'PiggyBank', label: 'Fund Master', section: 'Petty Cash' },
+    // Listed in process order: set up the fund → fund the site → spend → approve → top up → close the books.
     { id: 'fin-petty-cash-custodian', icon: 'Wallet', label: 'Custodian Dashboard', section: 'Petty Cash' },
-    { id: 'fin-petty-cash', icon: 'Wallet', label: 'Vouchers', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-approval-queue', icon: 'ListChecks', label: 'Approval Queue', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-replenishment', icon: 'HandCoins', label: 'Replenishment', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-fund-allocation', icon: 'Landmark', label: 'Fund Allocation', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-ledger', icon: 'BookOpen', label: 'Ledger', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-reconciliation', icon: 'Scale', label: 'Reconciliation', section: 'Petty Cash' },
-    { id: 'fin-cash-request', icon: 'Banknote', label: 'Cash Requests', section: 'Petty Cash' },
+    { id: 'fin-fund-master', icon: 'PiggyBank', label: '1. Fund Master', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-fund-allocation', icon: 'Landmark', label: '2. Fund Allocation', section: 'Petty Cash' },
+    { id: 'fin-cash-request', icon: 'Banknote', label: '3. Cash Requests', section: 'Petty Cash' },
+    { id: 'fin-petty-cash', icon: 'Wallet', label: '4. Vouchers', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-approval-queue', icon: 'ListChecks', label: '5. Approval Queue', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-replenishment', icon: 'HandCoins', label: '6. Replenishment', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-ledger', icon: 'BookOpen', label: '7. Ledger', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-reconciliation', icon: 'Scale', label: '8. Reconciliation', section: 'Petty Cash' },
   ],
   mis: [
     { id: 'report-drilldown', icon: 'BarChart3', label: 'Site / Job P&L Drill-down', section: 'MIS' },
@@ -368,6 +375,7 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'my-payslips', icon: 'IndianRupee', label: 'My Payslips', section: 'My Portal' },
     { id: 'my-documents', icon: 'FolderOpen', label: 'My Documents', section: 'My Portal' },
     { id: 'my-shifts', icon: 'RotateCcw', label: 'My Shifts', section: 'My Portal' },
+    { id: 'my-cash-requests', icon: 'HandCoins', label: 'My Cash Requests', section: 'My Portal' },
   ],
 };
 
@@ -465,6 +473,13 @@ export const MODULE_CONFIG: Record<string, ModuleConfig> = {
   'contra-voucher': { title: 'Contra Voucher', breadcrumb: 'Finance & Accounts › Contra Voucher' },
   'quick-purchase-entry': { title: 'Quick Purchase Entry', breadcrumb: 'Finance & Accounts › Quick Purchase Entry' },
   'account-groups': { title: 'Account Groups', breadcrumb: 'Finance & Accounts › Account Groups' },
+  'fin-journal-templates': { title: 'Journal Templates', breadcrumb: 'Finance & Accounts › Journal Templates' },
+  'fin-recurring-journals': { title: 'Recurring Journals', breadcrumb: 'Finance & Accounts › Recurring Journals' },
+  'fin-transaction-lock': { title: 'Transaction Locking', breadcrumb: 'Finance & Accounts › Transaction Locking' },
+  'fin-fixed-assets': { title: 'Fixed Assets', breadcrumb: 'Finance & Accounts › Fixed Assets' },
+  'gst-compliance': { title: 'GST Compliance', breadcrumb: 'Finance & Accounts › GST Compliance' },
+  'gst-returns': { title: 'GST Returns & Filing', breadcrumb: 'Finance & Accounts › GST Returns & Filing' },
+  'gst-payments': { title: 'GST Payments', breadcrumb: 'Finance & Accounts › GST Payments' },
   'fin-work-orders': { title: 'Customer Work Orders', breadcrumb: 'Finance › Accounts Receivable › Customer Work Orders' },
   'fin-bank-reconciliation': { title: 'Bank Reconciliation', breadcrumb: 'Finance › Bank Reconciliation' },
   'tally-sync': { title: 'Tally Sync', breadcrumb: 'Finance › Tally Sync (CA-Grade)' },
@@ -529,6 +544,7 @@ export const MODULE_CONFIG: Record<string, ModuleConfig> = {
   'my-payslips':  { title: 'My Payslips',  breadcrumb: 'My Portal › Payslips' },
   'my-documents': { title: 'My Documents', breadcrumb: 'My Portal › Documents' },
   'my-shifts':    { title: 'My Shifts',    breadcrumb: 'My Portal › Shifts' },
+  'my-cash-requests': { title: 'My Cash Requests', breadcrumb: 'My Portal › Cash Requests' },
   'notice-board': { title: 'Notice Board', breadcrumb: 'System › Notice Board' },
   notifications: { title: 'Notifications', breadcrumb: 'My Portal › Notifications' },
 };

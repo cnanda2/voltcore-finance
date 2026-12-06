@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   CalendarDays, Clock, IndianRupee, Bell, FileText, Plane,
   CheckCircle2, AlertTriangle, RefreshCw, TrendingUp, CalendarClock,
-  Briefcase, ArrowRight, Sun, Coffee, ShieldCheck, UserX,
+  Briefcase, ArrowRight, Sun, Coffee, ShieldCheck, UserX, HandCoins, FolderOpen,
 } from 'lucide-react';
 import { useERPStore } from '@/store/erp-store';
 
@@ -295,6 +295,8 @@ export default function MyDashboard() {
               onClick={() => setActiveModule('my-notices')}
             />
             <QuickAction icon={Sun} label="My Shifts" color="#ffab40" onClick={() => setActiveModule('my-shifts')} />
+            <QuickAction icon={HandCoins} label="Petty Cash" color="#2dd4bf" onClick={() => setActiveModule('my-cash-requests')} />
+            <QuickAction icon={FolderOpen} label="My Documents" color="#8899aa" onClick={() => setActiveModule('my-documents')} />
           </div>
         </div>
       </div>

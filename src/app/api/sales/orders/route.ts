@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 import { allocateVoucherNo, getFinYear } from '@/lib/tally-sync-engine'
+import { requiredMissing } from '@/lib/required-fields'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,18 +38,22 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-orders')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { items, ...data } = body
     const pdb = getDbForRequest(request)
-    if (!data.soNo) {
-      const oDate = data.soDate ? new Date(data.soDate) : new Date()
-      data.soNo = await allocateVoucherNo(pdb, getFinYear(oDate), 'SO', 'SO')
-    }
-    const record = await pdb.salesOrder.create({
+    const missing = requiredMissing(data, { customerId: 'customer', soDate: 'order date' })
+    if (missing) return NextResponse.json({ success: false, error: missing }, { status: 400 })
+    const soDate = new Date(data.soDate)
+    if (Number.isNaN(soDate.getTime())) return NextResponse.json({ success: false, error: 'Invalid order date' }, { status: 400 })
+    // Number + order in one transaction: a failed save burns no number.
+    const record = await pdb.$transaction(async (tx: any) => tx.salesOrder.create({
       data: {
         ...data,
-        soDate: new Date(data.soDate),
+        soNo: data.soNo || await allocateVoucherNo(tx, getFinYear(soDate), 'SO', 'SO'),
+        soDate,
         quotationId: data.quotationId || null,
         updatedAt: new Date(),
         SalesOrderItem: items?.length ? { create: items } : undefined,
@@ -57,7 +63,7 @@ export async function POST(request: NextRequest) {
         SalesOrderItem: { include: { Item: true } },
         Quotation: true,
       },
-    })
+    }))
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
     console.error('Error creating sales order:', error)
@@ -66,6 +72,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-orders')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, items, ...data } = body
@@ -99,6 +107,8 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-orders')
+  if (noAccess) return noAccess
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')

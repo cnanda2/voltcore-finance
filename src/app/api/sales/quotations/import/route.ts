@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-quotations')
+  if (noAccess) return noAccess
   try {
     const pdb = getDbForRequest(request)
     const body = await request.json()
@@ -22,7 +25,7 @@ export async function POST(request: NextRequest) {
           customerId: Number(r.customerId) || 1,
           validUntil: r.validUntil ? new Date(r.validUntil) : null,
           status: r.status || 'draft', subtotal: Number(r.subtotal) || 0,
-          taxAmount: Number(r.taxAmount) || 0, totalAmount: Number(r.totalAmount) || 0,
+          taxAmount: Number(r.taxAmount) || 0, totalAmount: Number(r.totalAmount) || 0, updatedAt: new Date(),
         }
         const existing = await pdb.quotation.findFirst({ where: { quotationNo: r.quotationNo } })
         if (existing) { await pdb.quotation.update({ where: { id: existing.id }, data }); updated++ }

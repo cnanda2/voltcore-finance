@@ -1,13 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { nextPrefixedCode } from '@/lib/auto-number'
-import { assertPermission } from '@/lib/fin-rbac'
+import { assertPermission, getPermittedSiteScope, isTenantAdmin } from '@/lib/fin-rbac'
 import { recomputePettyCashBalances } from '@/lib/petty-cash-balance'
 
 export const dynamic = 'force-dynamic'
 
 const INCLUDE = {
   site: { select: { id: true, name: true, siteCode: true, responsiblePerson: true, pettyCashLimit: true } },
+  po: { select: { id: true, poNo: true } },
 }
 
 // Employee cash / advance request workflow:
@@ -17,9 +18,23 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url)
     const pdb = getDbForRequest(request)
+    // Finance-side queue of everyone's requests — same rule as the petty-cash
+    // voucher list: tenant admins see all (read-only), everyone else needs
+    // PettyCash VIEW and a site-scoped user sees only their sites. Employees use
+    // /api/employee-self/cash-requests, which returns their own requests only.
     const status = searchParams.get('status')
     const where: any = {}
     if (status) where.status = status
+    if (!isTenantAdmin(request)) {
+      const email = request.cookies.get('erp_user_email')?.value || ''
+      const scope = await getPermittedSiteScope(pdb, email, 'PETTYCASH_VIEW')
+      if (!scope.allSites) {
+        if (scope.siteCodes.length === 0) {
+          return NextResponse.json({ success: false, error: 'Not allowed to view cash requests' }, { status: 403 })
+        }
+        where.site = { siteCode: { in: scope.siteCodes } }
+      }
+    }
     const records = await pdb.finCashRequest.findMany({ where, orderBy: { createdAt: 'desc' }, include: INCLUDE })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
@@ -49,6 +64,9 @@ export async function POST(request: NextRequest) {
         requestNo,
         employeeName: String(body.employeeName).trim(),
         siteId: body.siteId ? Number(body.siteId) : null,
+        jobCode: body.jobCode ? String(body.jobCode).trim() : null,
+        poId: body.poId ? Number(body.poId) : null,
+        expenseType: body.expenseType ? String(body.expenseType).trim() : null,
         amount: Number(body.amount),
         purpose: String(body.purpose).trim(),
         neededBy: body.neededBy && !isNaN(new Date(body.neededBy).getTime()) ? new Date(body.neededBy) : null,
@@ -112,8 +130,12 @@ export async function PUT(request: NextRequest) {
             description,
             amount: req.amount,
             type: 'Credit',
-            category: 'ADVANCE',
+            // The employee's expense head (falls back to ADVANCE for older
+            // requests) and the job / PO they costed it to.
+            category: req.expenseType || 'ADVANCE',
             siteId: req.siteId,
+            jobCode: req.jobCode,
+            poId: req.poId,
             linkedType: 'Direct',
             authorizedBy: actorEmail || null,
             custodian: req.site?.responsiblePerson || null,

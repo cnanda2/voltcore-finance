@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
-import { Plus, Trash2, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, RefreshCw, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import SiteJobDropdown from './_site-job-dropdown';
 import { SearchableSelect } from './_form-controls';
@@ -11,8 +11,16 @@ import { notifyFinanceDataChanged } from '@/store/erp-store';
 
 interface Party { id: number; name: string; partyType?: string; gstin?: string | null; }
 interface TaxCode { id: number; code: string; description: string; cgstRate: number; sgstRate: number; igstRate: number; cessRate: number; status: string; }
-interface Line { key: number; description: string; quantity: string; rate: string; }
-interface Recent { id: number; no: string; party: string; date: string; amount: number; tax: number; total: number; status: string; }
+interface Line { key: number; itemId: string; description: string; quantity: string; rate: string; }
+interface MasterItem { id: number; itemCode: string; name: string; specification: string | null; uom: string; rate: number; isActive?: boolean; }
+
+const descOf = (m: MasterItem) => `${m.name}${m.specification ? ' — ' + m.specification : ''}`;
+interface RecentLine { description: string; quantity: number | null; rate: number | null; amount: number | null; }
+interface Recent {
+  id: number; no: string; party: string; date: string; amount: number; tax: number; total: number; status: string;
+  dueDate: string | null; site: string | null; jobCode: string | null; ref: string | null; taxCodeId: number | null;
+  settled: number; narration: string | null; lines: RecentLine[];
+}
 
 const MODES = {
   sales: {
@@ -25,32 +33,125 @@ const MODES = {
   },
 } as const;
 
-const blankLine = (): Line => ({ key: Date.now() + Math.random(), description: '', quantity: '1', rate: '' });
+const blankLine = (): Line => ({ key: Date.now() + Math.random(), itemId: '', description: '', quantity: '1', rate: '' });
 const addDays = (iso: string, days: number) => { const d = new Date(iso); d.setDate(d.getDate() + days); return d.toISOString().slice(0, 10); };
+
+// Quick Sales stores its items only inside the description, as
+// "<narration> — <item> × <qty> @ <rate>; <item> × <qty> @ <rate>". Split it back into lines.
+const ITEM_RE = /^(.*) × ([\d.]+) @ ([\d.]+)$/;
+function splitSalesDescription(text: string | null | undefined): { narration: string | null; lines: RecentLine[] } {
+  if (!text) return { narration: null, lines: [] };
+  const parts = text.split('; ');
+  if (!parts.every(p => ITEM_RE.test(p))) return { narration: text, lines: [] };
+  const lines = parts.map(p => {
+    const [, d, q, r] = p.match(ITEM_RE)!;
+    return { description: d, quantity: Number(q), rate: Number(r), amount: Math.round(Number(q) * Number(r) * 100) / 100 };
+  });
+  return { narration: null, lines };
+}
+
+const fmtD = (iso: string | null) => iso ? new Date(iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+function RecordView({ r, mode, accent, partyLabel, taxCode, onBack }: {
+  r: Recent; mode: 'sales' | 'purchase'; accent: string; partyLabel: string; taxCode: TaxCode | null; onBack: () => void;
+}) {
+  const balance = Math.round((r.total - r.settled) * 100) / 100;
+  const field = (label: string, value: React.ReactNode) => (
+    <div><div className={labelCls}>{label}</div><div className="text-[12px] text-[#e2e8f0] break-words">{value || '—'}</div></div>
+  );
+  return (
+    <div className="bg-[#161c24] border border-[#252e3a] rounded-xl p-4 space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileText size={15} style={{ color: accent }} />
+          <span className="font-mono text-[13px] font-semibold text-[#e2e8f0]">{r.no}</span>
+          <span className="text-[9px] px-2 py-0.5 rounded-full bg-[#252e3a] text-[#8899aa]">{r.status}</span>
+        </div>
+        <button onClick={onBack} className="flex items-center gap-1 px-4 py-2 text-black text-[12px] font-bold rounded-lg hover:opacity-90" style={{ background: accent }}>
+          <Plus size={13} /> New {mode === 'sales' ? 'Invoice' : 'Bill'}
+        </button>
+      </div>
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="col-span-2">{field(partyLabel, r.party)}</div>
+        {field(mode === 'sales' ? 'Invoice Date' : 'Bill Date', fmtD(r.date))}
+        {field('Due Date', fmtD(r.dueDate))}
+        <div className="col-span-2">{field('Site', r.site)}</div>
+        {field('Job Code', r.jobCode)}
+        {field(mode === 'sales' ? 'Customer Ref' : 'Supplier Bill No.', r.ref)}
+      </div>
+
+      <div className="border border-[#252e3a] rounded-lg overflow-hidden">
+        <table className="w-full text-[11px]">
+          <thead><tr className="bg-[#0a0d12] border-b border-[#252e3a]">
+            {['Item / Description', 'Qty', 'Rate (₹)', 'Amount'].map((h, i) => <th key={h} className={`px-3 py-2 text-[#8899aa] font-semibold uppercase tracking-wider text-[9px] ${i ? 'text-right' : 'text-left'}`}>{h}</th>)}
+          </tr></thead>
+          <tbody className="divide-y divide-[#1a2028]">
+            {r.lines.map((l, i) => (
+              <tr key={i}>
+                <td className="px-3 py-2 text-[#e2e8f0]">{l.description || '—'}</td>
+                <td className="px-3 py-2 text-right font-mono text-[#8899aa]">{l.quantity ?? '—'}</td>
+                <td className="px-3 py-2 text-right font-mono text-[#8899aa]">{l.rate != null ? inr(l.rate) : '—'}</td>
+                <td className="px-3 py-2 text-right font-mono text-[#e2e8f0]">{l.amount != null ? inr(l.amount) : '—'}</td>
+              </tr>
+            ))}
+            {r.lines.length === 0 && <tr><td colSpan={4} className="px-3 py-4 text-center text-[#5a6878]">No item lines recorded — see the narration below.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      {r.narration && field('Narration', r.narration)}
+
+      <div className="flex justify-end">
+        <div className="text-right text-[11px] space-y-0.5">
+          <div className="text-[#8899aa]">Subtotal <span className="font-mono text-[#e2e8f0] ml-2">{inr(r.amount)}</span></div>
+          <div className="text-[#8899aa]">GST {taxCode ? `(${taxCode.code})` : ''} <span className="font-mono text-[#e2e8f0] ml-2">{inr(r.tax)}</span></div>
+          <div className="text-[14px] font-bold" style={{ color: accent }}>Total <span className="font-mono ml-2">{inr(r.total)}</span></div>
+          <div className="text-[#8899aa] pt-1">{mode === 'sales' ? 'Received' : 'Paid'} <span className="font-mono text-[#e2e8f0] ml-2">{inr(r.settled)}</span></div>
+          <div className="text-[#8899aa]">Balance <span className="font-mono text-[#ffab40] ml-2">{inr(balance)}</span></div>
+        </div>
+      </div>
+      <p className="text-[10px] text-[#5a6878]">Posted records are read-only here. To change or settle it, open it in {mode === 'sales' ? 'Accounts Receivable' : 'Accounts Payable'}.</p>
+    </div>
+  );
+}
 
 /**
  * Direct sales / purchase voucher: party + items + GST → one AR invoice or AP
  * bill, which the existing AR/AP endpoints post to the GL. Skips the
  * SO→Invoice and PR→PO workflows.
  */
-export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
+export default function QuickEntry({ mode, onSaved }: { mode: 'sales' | 'purchase'; onSaved?: () => void }) {
   const cfg = MODES[mode];
   const [parties, setParties] = useState<Party[]>([]);
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([]);
+  const [masterItems, setMasterItems] = useState<MasterItem[]>([]);
   const [recent, setRecent] = useState<Recent[]>([]);
   const [site, setSite] = useState<{ siteId: number | null; jobId: number | null }>({ siteId: null, jobId: null });
   const [jobCode, setJobCode] = useState<string | null>(null);
   const [f, setF] = useState({ partyId: '', date: todayISO(), dueDate: addDays(todayISO(), 30), refNo: '', taxCodeId: '', narration: '' });
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [saving, setSaving] = useState(false);
+  const [viewId, setViewId] = useState<number | null>(null);
+  const viewing = recent.find(r => r.id === viewId) ?? null;
 
   const loadRecent = useCallback(async () => {
     try {
       const j = await fetch(cfg.endpoint, { cache: 'no-store' }).then(r => r.json());
       if (!j.success) return;
-      const rows: Recent[] = (j.data as any[]).map(r => mode === 'sales'
-        ? { id: r.id, no: r.invoiceNo, party: r.client, date: r.createdAt, amount: r.amount, tax: r.tax, total: r.totalAmount, status: r.status }
-        : { id: r.id, no: r.billNo, party: r.vendor, date: r.billDate || r.createdAt, amount: r.amount, tax: r.tax, total: r.totalAmount, status: r.status });
+      const rows: Recent[] = (j.data as any[]).map(r => {
+        const base = {
+          id: r.id, amount: r.amount, tax: r.tax, total: r.totalAmount, status: r.status,
+          dueDate: r.dueDate ?? null, site: r.site ? [r.site.siteCode, r.site.name].filter(Boolean).join(' — ') : null,
+          jobCode: r.jobCode ?? null, ref: r.invoiceRef ?? null, taxCodeId: r.taxCodeId ?? null,
+        };
+        return mode === 'sales'
+          ? { ...base, no: r.invoiceNo, party: r.client, date: r.createdAt, settled: r.receivedAmount || 0, ...splitSalesDescription(r.description) }
+          : {
+              ...base, no: r.billNo, party: r.vendor, date: r.billDate || r.createdAt, settled: r.paidAmount || 0, narration: r.description ?? null,
+              lines: (r.lines || []).map((l: any) => ({ description: l.description || l.itemCode || '', quantity: l.quantity, rate: l.unitPrice, amount: Math.round(l.quantity * l.unitPrice * 100) / 100 })),
+            };
+      });
       rows.sort((a, b) => b.id - a.id);
       setRecent(rows.slice(0, 10));
     } catch { /* recent list is informational only */ }
@@ -61,8 +162,27 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
     fetch('/api/fin/tax-codes', { headers: { 'x-actor-email': getCurrentUserEmail() } }).then(r => r.json()).then(j => {
       if (j.success && Array.isArray(j.data)) setTaxCodes(j.data.filter((t: TaxCode) => t.status === 'Approved'));
     }).catch(() => {});
+    fetch('/api/fin/items', { cache: 'no-store' }).then(r => r.json()).then(j => {
+      if (j.success && Array.isArray(j.data)) setMasterItems(j.data);
+      else toast.error(j.error || 'Failed to load items');
+    }).catch(() => toast.error('Failed to load items from Item Code Generator'));
     loadRecent();
   }, [loadRecent]);
+
+  const itemOptions = useMemo(() => masterItems.filter(m => m.isActive !== false).map(m => ({
+    value: String(m.id),
+    label: descOf(m),
+    sublabel: `${m.itemCode} · ${m.uom || 'Nos'}${m.rate ? ` · ₹${m.rate}` : ''}`,
+  })), [masterItems]);
+
+  const pickItem = (key: number, raw: string) => {
+    const m = masterItems.find(x => String(x.id) === raw);
+    setLines(ls => ls.map(l => {
+      if (l.key !== key) return l;
+      if (!m) return { ...l, itemId: '', description: '' };
+      return { ...l, itemId: raw, description: descOf(m), rate: m.rate ? String(m.rate) : l.rate };
+    }));
+  };
 
   const partyOptions = useMemo(() => {
     const typed = parties.filter(p => p.partyType === cfg.partyType);
@@ -88,7 +208,7 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
     if (!site.siteId || !jobCode) { toast.error('Select a site and job'); return; }
     const items = lines.filter(l => l.description.trim() || lineAmount(l) > 0);
     if (!items.length || subtotal <= 0) { toast.error('Add at least one item with an amount'); return; }
-    if (items.some(l => !l.description.trim())) { toast.error('Every item needs a description'); return; }
+    if (items.some(l => !l.description.trim())) { toast.error('Select an item from Item Code Generator on every line'); return; }
     if (!f.dueDate) { toast.error('Select a due date'); return; }
     if (mode === 'purchase' && f.dueDate < f.date) { toast.error('Due date cannot be before the bill date'); return; }
 
@@ -110,6 +230,7 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
         reset();
         loadRecent();
         notifyFinanceDataChanged();
+        onSaved?.();
       } else toast.error(j.error || 'Failed to save');
     } catch { toast.error('Network error'); }
     finally { setSaving(false); }
@@ -117,6 +238,10 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[1fr_360px] gap-4">
+      {viewing ? (
+        <RecordView r={viewing} mode={mode} accent={cfg.accent} partyLabel={cfg.partyLabel}
+          taxCode={taxCodes.find(t => t.id === viewing.taxCodeId) ?? null} onBack={() => setViewId(null)} />
+      ) : (
       <div className="bg-[#161c24] border border-[#252e3a] rounded-xl p-4 space-y-4">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div className="col-span-2"><label className={labelCls}>{cfg.partyLabel}</label><SearchableSelect value={f.partyId} onChange={v => setF(x => ({ ...x, partyId: v }))} options={partyOptions} placeholder={`Select ${cfg.partyLabel.toLowerCase()}`} /></div>
@@ -141,7 +266,7 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
             <tbody className="divide-y divide-[#1a2028]">
               {lines.map(l => (
                 <tr key={l.key}>
-                  <td className="p-1.5"><input className={inputCls} value={l.description} onChange={e => setLine(l.key, { description: e.target.value })} placeholder="e.g. 11kV cable laying" /></td>
+                  <td className="p-1.5" title="Items are maintained in Master Setup › Item Code Generator"><SearchableSelect value={l.itemId} onChange={v => pickItem(l.key, v)} options={itemOptions} placeholder="Select item (code or name)…" emptyText="No items — add them in Item Code Generator" /></td>
                   <td className="p-1.5 w-24"><input type="number" min="0" className={inputCls} value={l.quantity} onChange={e => setLine(l.key, { quantity: e.target.value })} /></td>
                   <td className="p-1.5 w-32"><input type="number" min="0" step="0.01" className={inputCls} value={l.rate} onChange={e => setLine(l.key, { rate: e.target.value })} /></td>
                   <td className="p-1.5 w-32 font-mono text-[#e2e8f0] text-right pr-3">{inr(lineAmount(l))}</td>
@@ -170,6 +295,7 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
           </button>
         </div>
       </div>
+      )}
 
       <div className="bg-[#161c24] border border-[#252e3a] rounded-xl overflow-hidden h-fit">
         <div className="flex items-center justify-between px-4 py-3 border-b border-[#252e3a]">
@@ -178,10 +304,12 @@ export default function QuickEntry({ mode }: { mode: 'sales' | 'purchase' }) {
         </div>
         <div className="divide-y divide-[#1a2028]">
           {recent.map(r => (
-            <div key={r.id} className="px-4 py-2.5 text-[11px] flex justify-between gap-2">
+            <button type="button" key={r.id} onClick={() => setViewId(v => v === r.id ? null : r.id)} title="Click to view this record"
+              className={`w-full text-left px-4 py-2.5 text-[11px] flex justify-between gap-2 transition-colors border-l-2 ${r.id === viewId ? 'bg-[#1a2028]' : 'border-transparent hover:bg-[#141920]'}`}
+              style={r.id === viewId ? { borderLeftColor: cfg.accent } : undefined}>
               <div className="min-w-0"><div className="font-mono text-[#8899aa]">{r.no}</div><div className="text-[#e2e8f0] truncate">{r.party}</div></div>
               <div className="text-right shrink-0"><div className="font-mono font-semibold text-[#e2e8f0]">{inr(r.total)}</div><div className="text-[9px] text-[#5a6878]">{r.status}</div></div>
-            </div>
+            </button>
           ))}
           {recent.length === 0 && <div className="px-4 py-6 text-center text-[11px] text-[#5a6878]">None yet.</div>}
         </div>

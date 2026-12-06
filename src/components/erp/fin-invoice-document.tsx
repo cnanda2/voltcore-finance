@@ -125,6 +125,8 @@ export default function InvoiceDocument({ invoice, onClose }: { invoice: Invoice
       <style>{`
         /* Keep everything inside the sheet on screen and in print */
         #invoice-printable, #invoice-printable * { box-sizing: border-box; }
+        /* On-screen preview shown at 90% so the whole sheet fits; print is full size. */
+        @media screen { #invoice-printable { zoom: 0.9; } }
         #invoice-printable table { table-layout: fixed; width: 100%; }
         /* Wrap at word boundaries first; only break mid-word as a last resort
            so narrow GST columns don't hyphenate headers like "Taxable Value". */

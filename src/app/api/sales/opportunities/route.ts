@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 
 export const dynamic = 'force-dynamic'
 
@@ -24,6 +25,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-opportunity-pipeline')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const pdb = getDbForRequest(request)
@@ -48,6 +51,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-opportunity-pipeline')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, contacts, documents, bidCosts, competitors, goNoGo, stageHistory, ...data } = body
@@ -86,6 +91,8 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-opportunity-pipeline')
+  if (noAccess) return noAccess
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')

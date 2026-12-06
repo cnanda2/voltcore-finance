@@ -1210,6 +1210,7 @@ model AccountsReceivable {
   igstAmount     Float     @default(0)
   cessAmount     Float     @default(0)
   totalAmount    Float     @default(0)
+  invoiceDate    DateTime? @db.Date // revenue is recognised (GL posted) on this date; older rows fall back to dueDate
   dueDate        DateTime  @db.Date
   receivedAmount Float     @default(0) // payments collected so far
   tdsAmount      Float     @default(0) // TDS deducted by client
@@ -2222,6 +2223,9 @@ model FinCashRequest {
   requestNo      String    @unique
   employeeName   String
   siteId         Int?
+  jobCode        String? // job wise costing — carried onto the voucher on disbursement
+  poId           Int? // PO the cash is spent against — carried onto the voucher on disbursement
+  expenseType    String? // expense head (src/lib/petty-cash-heads.ts) — becomes the voucher category
   amount         Float
   purpose        String
   neededBy       DateTime? @db.Date
@@ -2234,10 +2238,13 @@ model FinCashRequest {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  site FinSite? @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  site FinSite?          @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  po   FinPurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
 
   @@index([status])
   @@index([siteId])
+  @@index([jobCode])
+  @@index([poId])
   @@map("FinCashRequest")
 }
 
@@ -2360,6 +2367,7 @@ model FinPurchaseOrder {
   invoices         FinInvoice[]
   paymentAdvices   FinPaymentAdvice[]
   pettyCashes      FinPettyCash[]
+  cashRequests     FinCashRequest[]
   expenseClaims    FinExpenseClaim[]
   clientFollowUps  FinClientFollowUp[]
   accountsPayables AccountsPayable[]
@@ -2720,16 +2728,17 @@ model FinBudget {
   id          Int      @id @default(autoincrement())
   fiscalYear  String // e.g. "2025-26"
   name        String
-  siteId      Int
+  siteId      Int? // null = company-wide (all sites)
   version     String // e.g. "1.0" or "1.1"
   status      String   @default("Draft") // Draft | Approved
   totalAmount Float    @default(0)
+  createdBy   String?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  site      FinSite         @relation(fields: [finSiteId], references: [id])
+  site      FinSite?        @relation(fields: [finSiteId], references: [id])
   lines     FinBudgetLine[]
-  finSiteId Int
+  finSiteId Int?
 
   @@unique([siteId, fiscalYear, version])
   @@index([fiscalYear])
@@ -2742,7 +2751,7 @@ model FinBudgetLine {
   id        Int      @id @default(autoincrement())
   budgetId  Int
   accountId Int
-  month     Int // 1-12
+  month     Int // 1-12 (calendar month)
   amount    Float    @default(0)
   createdAt DateTime @default(now())
 
@@ -2776,6 +2785,13 @@ model FinAsset {
   department         String? // department wise costing
   projectManager     String? // accountability
   status             String   @default("Active") // Active | Disposed | Retired
+  assetAccountCode       String    @default("1006") // GL account the asset's cost sits in
+  accumulatedAccountCode String? // accumulated-depreciation account (set on first depreciation run)
+  openingAccumulated     Float     @default(0) // depreciation booked before this asset was registered here
+  disposedDate           DateTime? @db.Date
+  disposalAmount         Float?
+  disposalEntryNo        String?
+  createdBy              String?
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -2796,6 +2812,7 @@ model FinAssetDepreciation {
   period    String // YYYY-MM for monthly records
   amount    Float    @default(0)
   bookValue Float    @default(0)
+  journalEntryNo String?
   createdAt DateTime @default(now())
 
   asset FinAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
@@ -2803,6 +2820,106 @@ model FinAssetDepreciation {
   @@unique([assetId, period])
   @@index([assetId])
   @@map("FinAssetDepreciation")
+}
+
+// ── Finance – Journal Templates ─────────────────────────────────────
+// Reusable journal layouts. `lines` = [{ account, description, debit, credit }]
+// where account is a FinAccount.accountCode; amounts may be 0 (fill on use).
+model FinJournalTemplate {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  voucherType String   @default("Journal")
+  narration   String?
+  lines       Json
+  isActive    Boolean  @default(true)
+  createdBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  recurring FinRecurringJournal[]
+
+  @@map("FinJournalTemplate")
+}
+
+// ── Finance – Recurring Journals ────────────────────────────────────
+// A schedule that raises a journal from a template on every due date
+// (/api/fin/recurring-journals/run, also /api/cron/fin-recurring).
+model FinRecurringJournal {
+  id          Int       @id @default(autoincrement())
+  name        String    @unique
+  templateId  Int
+  siteId      Int
+  jobCode     String
+  poNo        String    @default("NA")
+  frequency   String // Weekly | Monthly | Quarterly | Half-Yearly | Yearly
+  startDate   DateTime  @db.Date
+  endDate     DateTime? @db.Date
+  nextRunDate DateTime  @db.Date
+  generateAs  String    @default("Pending") // Draft | Pending (submitted for approval)
+  status      String    @default("Active") // Active | Paused | Completed
+  runCount    Int       @default(0)
+  lastRunAt   DateTime?
+  lastEntryNo String?
+  lastError   String?
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  template FinJournalTemplate @relation(fields: [templateId], references: [id], onDelete: Restrict)
+
+  @@index([status, nextRunDate])
+  @@map("FinRecurringJournal")
+}
+
+// ── Finance – GST Return filing tracker ─────────────────────────────
+model FinGstReturn {
+  id         Int       @id @default(autoincrement())
+  returnType String // GSTR-1 | GSTR-3B
+  period     String // YYYY-MM
+  status     String    @default("Draft") // Draft | Ready | Filed
+  arn        String?
+  filedDate  DateTime? @db.Date
+  filedBy    String?
+  summary    Json?
+  notes      String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([returnType, period])
+  @@map("FinGstReturn")
+}
+
+// ── Finance – GST Payments (PMT-06 challans) ────────────────────────
+model FinGstPayment {
+  id                   Int      @id @default(autoincrement())
+  paymentNo            String   @unique
+  period               String // return period YYYY-MM
+  cpin                 String?
+  cin                  String?
+  paymentDate          DateTime @db.Date
+  igst                 Float    @default(0)
+  cgst                 Float    @default(0)
+  sgst                 Float    @default(0)
+  cess                 Float    @default(0)
+  interest             Float    @default(0)
+  lateFee              Float    @default(0)
+  penalty              Float    @default(0)
+  total                Float    @default(0)
+  itcUtilised          Float    @default(0)
+  liabilityAccountCode String
+  bankAccountCode      String
+  inputAccountCode     String?
+  expenseAccountCode   String? // interest / late fee / penalty
+  siteId               Int
+  journalEntryNo       String?
+  setoffEntryNo        String?
+  status               String   @default("Posted") // Posted | Reversed
+  notes                String?
+  createdBy            String?
+  createdAt            DateTime @default(now())
+
+  @@index([period])
+  @@map("FinGstPayment")
 }
 
 model FinTdsDeduction {
@@ -3187,6 +3304,7 @@ model FinPurchaseRequisition {
   totalEstCost Float     @default(0)
   requiredBy   DateTime? @db.Date
   status       String    @default("Draft") // Draft | Pending Approval | Approved | Converted to RFQ/PO
+  submittedBy  String? // login email of whoever submitted it — may not approve any step (SoD)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

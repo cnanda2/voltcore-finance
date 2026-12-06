@@ -13,17 +13,24 @@ export function getFinYear(d: Date): string {
 }
 
 export async function allocateVoucherNo(pdb: any, finYear: string, type: string, prefix: string): Promise<string> {
-  // Gapless via FinVoucherSeries with row lock (transaction)
-  return await pdb.$transaction(async (tx: any) => {
-    const series = await tx.finVoucherSeries.upsert({
+  // Gapless via FinVoucherSeries. Pass the transaction client that also
+  // creates the document: the counter then rolls back with a failed save, so
+  // no number is ever burned. An atomic increment (row-locked until commit)
+  // keeps concurrent requests from receiving the same number.
+  const allocate = async (tx: any) => {
+    await tx.finVoucherSeries.upsert({
       where: { finYear_type: { finYear, type } },
       update: {},
       create: { finYear, type, lastNo: 0 },
     })
-    const next = series.lastNo + 1
-    await tx.finVoucherSeries.update({ where: { id: series.id }, data: { lastNo: next } })
-    return `${prefix}/${finYear.slice(2)}/${String(next).padStart(4,'0')}`
-  })
+    const series = await tx.finVoucherSeries.update({
+      where: { finYear_type: { finYear, type } },
+      data: { lastNo: { increment: 1 } },
+    })
+    return `${prefix}/${finYear.slice(2)}/${String(series.lastNo).padStart(4,'0')}`
+  }
+  // An interactive-transaction client has no $transaction of its own.
+  return typeof pdb.$transaction === 'function' ? pdb.$transaction(allocate) : allocate(pdb)
 }
 
 export async function autoPushSingle(

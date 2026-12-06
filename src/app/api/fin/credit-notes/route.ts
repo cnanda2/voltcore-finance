@@ -4,6 +4,7 @@ import { assertPermission } from '@/lib/fin-rbac'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { postJournalEntry, GL_ACCOUNTS, checkPostedJournalEntry } from '@/lib/gl-posting'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +17,8 @@ export async function GET(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: records })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error fetching:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch data' }, { status: 500 })
   }
@@ -142,6 +145,8 @@ export async function POST(request: NextRequest) {
     })
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error creating:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
@@ -172,6 +177,8 @@ export async function PUT(request: NextRequest) {
     const record = await pdb.finCreditNote.update({ where: { id }, data })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error updating:', error)
     return NextResponse.json({ success: false, error: 'Failed to update record' }, { status: 500 })
   }
@@ -222,6 +229,8 @@ export async function DELETE(request: NextRequest) {
     await pdb.finCreditNote.delete({ where: { id: Number(id) } })
     return NextResponse.json({ success: true })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('Error deleting:', error)
     return NextResponse.json({ success: false, error: 'Failed to delete record' }, { status: 500 })
   }

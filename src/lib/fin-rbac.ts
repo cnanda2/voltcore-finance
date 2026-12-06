@@ -234,6 +234,12 @@ export async function assertPermission(
   ctx: { request?: NextRequest; module?: string; entityId?: string; siteCode?: string | null },
 ): Promise<RbacDecision> {
   const moduleName = ctx.module ?? (permissionCode.split('_')[0] || 'Unknown')
+  // The login session is the identity. Callers pass an email taken from the
+  // request body / x-actor-email header, which a client can set to anyone —
+  // so whenever a session cookie exists it wins. Only session-less server
+  // tooling (scripts, cron) falls back to the passed email.
+  const sessionEmail = ctx.request?.cookies.get('erp_user_email')?.value?.trim()
+  if (sessionEmail) email = sessionEmail
   const bypass = moduleName === 'Admin' && isTenantAdmin(ctx.request)
   const decision = bypass
     ? { allowed: true }

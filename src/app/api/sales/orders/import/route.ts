@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-orders')
+  if (noAccess) return noAccess
   try {
     const pdb = getDbForRequest(request)
     const body = await request.json()
@@ -21,7 +24,7 @@ export async function POST(request: NextRequest) {
           soNo: r.soNo, soDate: r.soDate ? new Date(r.soDate) : new Date(),
           customerId: Number(r.customerId) || 1,
           quotationId: r.quotationId ? Number(r.quotationId) : null,
-          status: r.status || 'draft', totalAmount: Number(r.totalAmount) || 0,
+          status: r.status || 'draft', totalAmount: Number(r.totalAmount) || 0, updatedAt: new Date(),
         }
         const existing = await pdb.salesOrder.findFirst({ where: { soNo: r.soNo } })
         if (existing) { await pdb.salesOrder.update({ where: { id: existing.id }, data }); updated++ }

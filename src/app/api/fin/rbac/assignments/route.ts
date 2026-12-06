@@ -57,6 +57,14 @@ export async function POST(request: NextRequest) {
     const sod = await checkSodConflict(pdb, userEmail, roleRow.code)
     if (sod.conflict) return NextResponse.json({ success: false, error: sod.message || 'SoD conflict' }, { status: 409 })
 
+    // The DB unique key (userEmail, roleId, siteCode) can't catch an all-sites
+    // duplicate: siteCode is NULL there and Postgres treats NULLs as distinct.
+    const duplicate = await pdb.finUserRole.findFirst({
+      where: { userEmail, roleId: roleIdNum, siteCode: siteCode || null },
+      select: { id: true },
+    })
+    if (duplicate) return NextResponse.json({ success: false, error: 'This assignment already exists' }, { status: 409 })
+
     const record = await pdb.finUserRole.create({
       data: { userEmail, userName: userName || null, roleId: roleIdNum, siteCode: siteCode || null },
       include: { role: { select: { code: true, name: true, level: true, readOnly: true, color: true } } },
@@ -79,6 +87,16 @@ export async function PUT(request: NextRequest) {
 
     const allowed = await assertPermission(pdb, actor, 'ADMIN_EDIT', { request, module: 'Admin', entityId: 'assignment' })
     if (!allowed.allowed) return NextResponse.json({ success: false, error: allowed.reason || 'Not allowed' }, { status: 403 })
+
+    if ('siteCode' in body) {
+      const current = await pdb.finUserRole.findUnique({ where: { id: Number(id) }, select: { userEmail: true, roleId: true } })
+      if (!current) return NextResponse.json({ success: false, error: 'Assignment not found' }, { status: 404 })
+      const clash = await pdb.finUserRole.findFirst({
+        where: { userEmail: current.userEmail, roleId: current.roleId, siteCode: body.siteCode || null, id: { not: Number(id) } },
+        select: { id: true },
+      })
+      if (clash) return NextResponse.json({ success: false, error: 'This user already holds that role at that scope' }, { status: 409 })
+    }
 
     const record = await pdb.finUserRole.update({
       where: { id: Number(id) },

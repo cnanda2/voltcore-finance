@@ -19,11 +19,14 @@ const APPROVAL_TEMPLATE = [
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { id, action, actor, comments } = body as {
-      id?: number; action?: string; actor?: string; comments?: string
-    }
+    const { id, action, comments } = body as { id?: number; action?: string; comments?: string }
     if (!id) return NextResponse.json({ success: false, error: 'id is required' }, { status: 400 })
     if (!action) return NextResponse.json({ success: false, error: 'action is required' }, { status: 400 })
+    // Identity comes from the login session; body/header are only a fallback
+    // for server-side tooling that has no session cookie.
+    const actor = (request.cookies.get('erp_user_email')?.value || body.actor || request.headers.get('x-actor-email') || '').trim()
+    if (!actor) return NextResponse.json({ success: false, error: 'Not authenticated' }, { status: 401 })
+    const same = (a?: string | null) => !!a && a.trim().toLowerCase() === actor.toLowerCase()
 
     const pdb = getDbForRequest(request)
     const pr = await pdb.finPurchaseRequisition.findUnique({ where: { id: Number(id) }, include: INCLUDE })
@@ -39,7 +42,7 @@ export async function POST(request: NextRequest) {
         data: APPROVAL_TEMPLATE.map((step) => ({ prId: pr.id, role: step.role, label: step.label, status: 'Pending' })),
       })
       const record = await pdb.finPurchaseRequisition.update({
-        where: { id: pr.id }, data: { status: 'Pending Approval' }, include: INCLUDE,
+        where: { id: pr.id }, data: { status: 'Pending Approval', submittedBy: actor }, include: INCLUDE,
       })
       return NextResponse.json({ success: true, data: record })
     }
@@ -55,9 +58,22 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ success: false, error: 'A reason is required to reject' }, { status: 400 })
       }
 
+      // Segregation of Duties: the submitter can't approve their own PR, and one
+      // person can sign off only one step of the chain. (Rejecting stays open to
+      // anyone — sending it back can't push spend through.)
+      if (action === 'approve') {
+        if (same(pr.submittedBy)) {
+          return NextResponse.json({ success: false, error: 'You submitted this requisition — a different person must approve it (Segregation of Duties)' }, { status: 403 })
+        }
+        const already = pr.approvals.find((a) => a.status === 'Approved' && same(a.actedBy))
+        if (already) {
+          return NextResponse.json({ success: false, error: `You already approved the ${already.label} step — the ${nextStep.label} step needs a different approver` }, { status: 403 })
+        }
+      }
+
       await pdb.finPRApproval.update({
         where: { id: nextStep.id },
-        data: { status: action === 'approve' ? 'Approved' : 'Rejected', actedBy: actor || null, actedAt: new Date(), comments: comments || null },
+        data: { status: action === 'approve' ? 'Approved' : 'Rejected', actedBy: actor, actedAt: new Date(), comments: comments || null },
       })
 
       let newStatus = pr.status

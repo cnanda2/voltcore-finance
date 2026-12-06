@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { Filter, X } from 'lucide-react';
 import { SearchableSelect, type SearchableOption } from './_form-controls';
 import { SearchInput } from './_table-controls';
@@ -51,6 +51,9 @@ export function FilterBar({
   setSearch,
   searchPlaceholder = 'Search...',
   hide = [],
+  extra,
+  extraActive = false,
+  onClearExtra,
 }: {
   filters: ListFilters;
   setFilter: (key: keyof ListFilters, value: string) => void;
@@ -59,19 +62,25 @@ export function FilterBar({
   setSearch: (v: string) => void;
   searchPlaceholder?: string;
   hide?: Array<keyof ListFilters>;
+  /** Screen-specific filters (e.g. Status) rendered in the same strip. */
+  extra?: ReactNode;
+  /** True when any `extra` filter is set, so Clear shows and resets it too. */
+  extraActive?: boolean;
+  onClearExtra?: () => void;
 }) {
   const costCenterOptions = useMemo(() => (options.costCenters ?? []).map((c) => ({ value: c, label: c })), [options.costCenters]);
   const departmentOptions = useMemo(() => (options.departments ?? []).map((d) => ({ value: d, label: d })), [options.departments]);
 
-  const hasActive = Boolean(filters.site || filters.jobCode || filters.poNo || filters.costCenter || filters.department || search);
+  const hasActive = Boolean(filters.site || filters.jobCode || filters.poNo || filters.costCenter || filters.department || search || extraActive);
 
   const clearAll = () => {
     setFilter('site', ''); setFilter('jobCode', ''); setFilter('poNo', '');
     setFilter('costCenter', ''); setFilter('department', ''); setSearch('');
+    onClearExtra?.();
   };
 
   return (
-    <div className="flex flex-wrap items-end gap-2 p-3 bg-[#0f1318] border border-[#252e3a] rounded-xl">
+    <div className="relative z-20 flex flex-wrap items-end gap-2 p-3 bg-[#0f1318] border border-[#252e3a] rounded-xl">
       <div className="flex items-center gap-1.5 text-[#5a6878] pr-1 self-center">
         <Filter size={13} />
         <span className="text-[9px] uppercase tracking-[1.5px] font-bold">Filters</span>
@@ -82,6 +91,7 @@ export function FilterBar({
       {!hide.includes('poNo') && <FilterSelect label="PO Number" value={filters.poNo || ''} onChange={(v) => setFilter('poNo', v)} options={options.poNos} placeholder="All POs" />}
       {!hide.includes('costCenter') && <FilterSelect label="Cost Center" value={filters.costCenter || ''} onChange={(v) => setFilter('costCenter', v)} options={costCenterOptions} placeholder="All cost centers" />}
       {!hide.includes('department') && <FilterSelect label="Department" value={filters.department || ''} onChange={(v) => setFilter('department', v)} options={departmentOptions} placeholder="All departments" />}
+      {extra}
 
       <div className="ml-auto flex items-center gap-2">
         <SearchInput value={search} onChange={setSearch} placeholder={searchPlaceholder} />
@@ -95,7 +105,7 @@ export function FilterBar({
   );
 }
 
-function FilterSelect({ label, value, onChange, options, placeholder }: {
+export function FilterSelect({ label, value, onChange, options, placeholder }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -107,7 +117,7 @@ function FilterSelect({ label, value, onChange, options, placeholder }: {
     <div className="flex flex-col gap-1">
       <span className="text-[8px] uppercase tracking-[1.5px] text-[#5a6878] font-bold">{label}</span>
       <div className="w-[150px]">
-        <SearchableSelect value={value} onChange={onChange} options={opts} placeholder={placeholder || label} />
+        <SearchableSelect compact value={value} onChange={onChange} options={opts} placeholder={placeholder || label} emptyText={opts.length ? 'No matches' : 'Nothing to filter by yet'} />
       </div>
     </div>
   );

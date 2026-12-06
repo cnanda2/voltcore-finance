@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { denyWithoutModule } from '@/lib/module-guard'
 import { allocateVoucherNo, getFinYear } from '@/lib/tally-sync-engine'
+import { requiredMissing } from '@/lib/required-fields'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,24 +30,28 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-quotations')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const pdb = getDbForRequest(request)
     const { items, ...data } = body
-    if (!data.quotationNo) {
-      const qDate = data.quotationDate ? new Date(data.quotationDate) : new Date()
-      data.quotationNo = await allocateVoucherNo(pdb, getFinYear(qDate), 'QTN', 'QTN')
-    }
-    const record = await pdb.quotation.create({
+    const missing = requiredMissing(data, { customerId: 'customer', quotationDate: 'quotation date' })
+    if (missing) return NextResponse.json({ success: false, error: missing }, { status: 400 })
+    const quotationDate = new Date(data.quotationDate)
+    if (Number.isNaN(quotationDate.getTime())) return NextResponse.json({ success: false, error: 'Invalid quotation date' }, { status: 400 })
+    // Number + quotation in one transaction: a failed save burns no number.
+    const record = await pdb.$transaction(async (tx: any) => tx.quotation.create({
       data: {
         ...data,
-        quotationDate: new Date(data.quotationDate),
+        quotationNo: data.quotationNo || await allocateVoucherNo(tx, getFinYear(quotationDate), 'QTN', 'QTN'),
+        quotationDate,
         validUntil: data.validUntil ? new Date(data.validUntil) : null,
         updatedAt: new Date(),
         QuotationItem: items?.length ? { create: items } : undefined,
       },
       include: { Customer: true, QuotationItem: { include: { Item: true } } },
-    })
+    }))
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
     console.error('Error creating quotation:', error)
@@ -54,6 +60,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-quotations')
+  if (noAccess) return noAccess
   try {
     const body = await request.json()
     const { id, items, ...data } = body
@@ -83,6 +91,8 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
+  const noAccess = denyWithoutModule(request, 'sales-quotations')
+  if (noAccess) return noAccess
   try {
     const { searchParams } = new URL(request.url)
     const id = searchParams.get('id')

@@ -3,6 +3,7 @@ import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
 import { postJournalEntry, GL_ACCOUNTS } from '@/lib/gl-posting'
+import { periodLockedBody } from '@/lib/fin-period-lock'
 
 export const dynamic = 'force-dynamic'
 
@@ -54,6 +55,8 @@ export async function GET(request: NextRequest) {
       },
     })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('[payments GET] error:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch payment data' }, { status: 500 })
   }
@@ -107,23 +110,25 @@ export async function POST(request: NextRequest) {
     } | null = null
 
     const result = await pdb.$transaction(async (tx) => {
-      const locked = await tx.$queryRawUnsafe<{ id: number; balance: number; accountName: string }[]>(
-        `SELECT id, balance, accountName FROM "BankAccount" WHERE id = ${Number(bankAccountId)} FOR UPDATE`
-      )
+      // Row-lock the account so concurrent payments can't overdraw it. Column
+      // names must be quoted: Prisma creates camelCase columns, and Postgres
+      // folds unquoted identifiers to lower case ("accountname" doesn't exist).
+      const locked = await tx.$queryRaw<{ id: number; balance: number; accountName: string }[]>`
+        SELECT "id", "balance", "accountName" FROM "BankAccount" WHERE "id" = ${Number(bankAccountId)} FOR UPDATE`
       const account = locked[0]
       if (!account) {
-        return { kind: 'error', status: 404, error: 'Bank account not found' }
+        return { kind: 'error' as const, status: 404, error: 'Bank account not found' }
       }
       if (account.balance < payAmount) {
         return {
-          kind: 'error',
+          kind: 'error' as const,
           status: 400,
           error: `Insufficient balance. Available: ₹${account.balance.toLocaleString('en-IN')}`,
         }
       }
 
       if (billId) {
-        const lockedBill = await tx.$queryRawUnsafe<{
+        const lockedBill = await tx.$queryRaw<{
           id: number
           billNo: string
           vendor: string
@@ -131,20 +136,20 @@ export async function POST(request: NextRequest) {
           paidAmount: number
           status: string
           paidDate: Date | null
-        }[]>(
-          `SELECT id, billNo, vendor, totalAmount, paidAmount, status, paidDate FROM "AccountsPayable" WHERE id = ${Number(billId)} FOR UPDATE`
-        )
+        }[]>`
+          SELECT "id", "billNo", "vendor", "totalAmount", "paidAmount", "status", "paidDate"
+          FROM "AccountsPayable" WHERE "id" = ${Number(billId)} FOR UPDATE`
         bill = lockedBill[0] ?? null
         if (!bill) {
-          return { kind: 'error', status: 404, error: 'Bill not found' }
+          return { kind: 'error' as const, status: 404, error: 'Bill not found' }
         }
         if (!['Approved', 'Partially Paid'].includes(bill.status)) {
-          return { kind: 'error', status: 409, error: 'Only approved unpaid bills can be paid' }
+          return { kind: 'error' as const, status: 409, error: 'Only approved unpaid bills can be paid' }
         }
         const outstanding = Math.max(0, bill.totalAmount - bill.paidAmount)
         if (payAmount > outstanding + 0.001) {
           return {
-            kind: 'error',
+            kind: 'error' as const,
             status: 400,
             error: `Payment exceeds the bill balance of ₹${outstanding.toLocaleString('en-IN')}`,
           }
@@ -222,7 +227,8 @@ export async function POST(request: NextRequest) {
       })
 
       return {
-        kind: 'ok',
+        kind: 'ok' as const,
+        bill,
         txn,
         updatedBill,
         newBalance,
@@ -236,16 +242,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: result.error }, { status: result.status })
     }
 
-    const { txn, updatedBill, newBalance, accountName, siteCode, paymentDate: txnDate } = result
-    const payee = party || bill?.vendor || 'Payment'
+    const { bill: paidBill, txn, updatedBill, newBalance, accountName, siteCode, paymentDate: txnDate } = result
+    const payee = party || paidBill?.vendor || 'Payment'
 
     notifyFinance(pdb, {
       entityType: 'FinPayment',
       entityId: String(txn.id),
       templateCode: 'PAYMENT_MADE',
-      vars: { payee, amount: inr(payAmount), billNo: bill?.billNo || '', bank: accountName || '' },
+      vars: { payee, amount: inr(payAmount), billNo: paidBill?.billNo || '', bank: accountName || '' },
       title: `Payment of ${inr(payAmount)} to ${payee}`,
-      message: `${bill ? `Bill ${bill.billNo} • ${updatedBill?.status} • ` : ''}${paymentMethod || 'Bank'}${reference ? ` ref ${reference}` : ''} • Bank balance ${inr(newBalance)}`,
+      message: `${paidBill ? `Bill ${paidBill.billNo} • ${updatedBill?.status} • ` : ''}${paymentMethod || 'Bank'}${reference ? ` ref ${reference}` : ''} • Bank balance ${inr(newBalance)}`,
       type: 'success',
       priority: 'P2',
       siteCode,
@@ -259,6 +265,8 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ success: true, data: { txn, updatedBill, newBalance } }, { status: 201 })
   } catch (error) {
+    const locked = periodLockedBody(error)
+    if (locked) return NextResponse.json(locked.body, { status: locked.status })
     console.error('[payments POST] error:', error)
     return NextResponse.json({ success: false, error: 'Failed to process payment' }, { status: 500 })
   }

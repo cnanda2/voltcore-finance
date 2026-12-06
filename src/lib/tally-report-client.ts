@@ -10,7 +10,23 @@ export interface TallyImport<R> {
   totalRows: number; records: R[];
 }
 
-export interface DayBookRecord { date: string; particulars: string; vchType: string; vchNo: string; debit: number; credit: number; sheet?: string; }
+export interface DayBookRecord {
+  date: string; particulars: string; vchType: string; vchNo: string; debit: number; credit: number; sheet?: string;
+  /** Set on vouchers posted in the ERP (from /api/fin/day-book); absent on Tally-imported rows. */
+  source?: 'ERP' | 'Tally'; group?: 'sales' | 'purchase' | 'other'; entryNo?: string; narration?: string | null;
+}
+
+/** ERP vouchers (posted journal entries) in Day Book shape. */
+export async function fetchErpDayBook(): Promise<DayBookRecord[]> {
+  const j = await fetch('/api/fin/day-book', { cache: 'no-store' }).then(r => r.json());
+  if (!j.success) throw new Error(j.error || 'Failed to load ERP vouchers');
+  return j.data;
+}
+
+/** Register a voucher belongs to: ERP rows carry it; Tally rows are sales unless marked purchase. */
+export function rowGroup(r: DayBookRecord): 'sales' | 'purchase' | 'other' {
+  return r.group ?? (isPurchaseRow(r) ? 'purchase' : 'sales');
+}
 export interface SundryRecord { name: string; debit: number; credit: number; }
 
 export async function fetchLatestTallyImport<R>(type: TallyImportType): Promise<TallyImport<R> | null> {

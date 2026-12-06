@@ -258,7 +258,9 @@
 select.bg-\[\#0d1117\] option,
 select.bg-\[\#161b22\] option,
 select.bg-\[\#161c24\] option,
-select.bg-\[\#0f141a\] option {
+select.bg-\[\#0f141a\] option,
+select.bg-\[\#0f1318\] option,
+select.bg-\[\#0a0d12\] option {
   background: #1a2028;
   color: #e2e8f0;
 }
@@ -268,7 +270,9 @@ html:not(.dark) .vc-input option,
 html:not(.dark) select.bg-\[\#0d1117\] option,
 html:not(.dark) select.bg-\[\#161b22\] option,
 html:not(.dark) select.bg-\[\#161c24\] option,
-html:not(.dark) select.bg-\[\#0f141a\] option {
+html:not(.dark) select.bg-\[\#0f141a\] option,
+html:not(.dark) select.bg-\[\#0f1318\] option,
+html:not(.dark) select.bg-\[\#0a0d12\] option {
   background: #ffffff;
   color: #1a2332;
 }

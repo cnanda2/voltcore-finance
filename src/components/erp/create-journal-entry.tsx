@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Plus, Trash2, FileText, Loader2, Send, CircleDot, Pencil, Search,
-  Landmark, IndianRupee, BadgeCheck, AlertTriangle, ChevronDown, CheckCircle2, XCircle, History, Upload,
+  Landmark, IndianRupee, BadgeCheck, AlertTriangle, ChevronDown, CheckCircle2, XCircle, History, Upload, FileStack, Save,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getCurrentUserEmail } from '@/lib/current-user';
@@ -121,6 +121,51 @@ export default function CreateJournalEntry() {
   ]);
   const [saving, setSaving] = useState(false);
   const [editMode, setEditMode] = useState(false);
+
+  // ── Journal templates (Finance › Journal Templates) ──
+  const [templates, setTemplates] = useState<{ id: number; name: string; voucherType: string; narration: string | null; isActive: boolean; lines: { account: string; description: string | null; debit: number; credit: number }[] }[]>([]);
+  const loadTemplates = useCallback(async () => {
+    try {
+      const j = await fetch('/api/fin/journal-templates', { cache: 'no-store' }).then(r => r.json());
+      if (j.success && Array.isArray(j.data)) setTemplates(j.data.filter((t: any) => t.isActive));
+    } catch { /* templates are optional here */ }
+  }, []);
+  useEffect(() => { loadTemplates(); }, [loadTemplates]);
+  const applyTemplate = (id: string) => {
+    const t = templates.find(x => String(x.id) === id);
+    if (!t) return;
+    const hasWork = lines.some(l => l.account || l.debitAmount || l.creditAmount);
+    if (hasWork && !confirm(`Replace the current lines with template "${t.name}"?`)) return;
+    setVoucherType(t.voucherType || 'Journal');
+    if (t.narration) setDescription(t.narration);
+    setLines(t.lines.map((l, i) => ({
+      id: Date.now() + i,
+      account: l.account,
+      accountName: accounts.find(a => a.accountCode === l.account)?.name || '',
+      description: l.description || '',
+      debitAmount: l.debit || 0,
+      creditAmount: l.credit || 0,
+    })));
+    toast.success(`Template "${t.name}" loaded${t.lines.some(l => l.debit || l.credit) ? '' : ' — enter the amounts'}`);
+  };
+  const saveAsTemplate = async () => {
+    const used = lines.filter(l => l.account);
+    if (used.length < 2) { toast.error('Add at least two lines with an account first'); return; }
+    const name = prompt('Template name:', description.slice(0, 60));
+    if (!name?.trim()) return;
+    const keepAmounts = (used.some(l => l.debitAmount || l.creditAmount)) && confirm('Keep the amounts in the template?\n\nOK = keep amounts (needed for recurring journals)\nCancel = save accounts only');
+    try {
+      const j = await fetch('/api/fin/journal-templates', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: name.trim(), voucherType, narration: description, actor: getCurrentUserEmail(),
+          lines: used.map(l => ({ account: l.account, description: l.description, debit: keepAmounts ? l.debitAmount : 0, credit: keepAmounts ? l.creditAmount : 0 })),
+        }),
+      }).then(r => r.json());
+      if (j.success) { toast.success(`Template "${name.trim()}" saved`); loadTemplates(); } else toast.error(j.error || 'Could not save template');
+    } catch { toast.error('Network error'); }
+  };
   const [formError, setFormError] = useState('');
 
   // ── Delete ──
@@ -465,11 +510,27 @@ export default function CreateJournalEntry() {
                   {editMode ? `Editing: ${entryNo}` : 'Create Entry'}
                 </h3>
               </div>
-              {editMode && (
-                <button onClick={resetForm} className="text-[11px] text-[#f5a623] hover:underline px-3 py-1.5 border border-[#f5a623]/30 rounded-lg">
-                  + New Entry
+              <div className="flex items-center gap-2">
+                {!editMode && (
+                  <div className="relative">
+                    <FileStack size={12} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5a6878] pointer-events-none" />
+                    <select value="" onChange={e => applyTemplate(e.target.value)} disabled={!templates.length}
+                      title={templates.length ? 'Fill the entry from a saved template' : 'No templates yet — save one with "Save as template"'}
+                      className="bg-[#0a0d12] border border-[#252e3a] rounded-lg pl-7 pr-2 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none disabled:opacity-50 max-w-[200px]">
+                      <option value="">{templates.length ? 'Load template…' : 'No templates'}</option>
+                      {templates.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>
+                  </div>
+                )}
+                <button onClick={saveAsTemplate} className="flex items-center gap-1 text-[11px] text-[#8899aa] hover:text-[#e2e8f0] px-3 py-1.5 border border-[#252e3a] rounded-lg" title="Save these lines as a reusable template">
+                  <Save size={12} /> Save as template
                 </button>
-              )}
+                {editMode && (
+                  <button onClick={resetForm} className="text-[11px] text-[#f5a623] hover:underline px-3 py-1.5 border border-[#f5a623]/30 rounded-lg">
+                    + New Entry
+                  </button>
+                )}
+              </div>
             </div>
 
             {formError && (

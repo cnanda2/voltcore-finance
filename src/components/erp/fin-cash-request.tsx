@@ -10,6 +10,7 @@ interface CashRequest {
   id: number; requestNo: string; employeeName: string; amount: number; purpose: string;
   neededBy: string | null; status: string; requestedBy: string | null; approvedBy: string | null;
   rejectedReason: string | null; site: { id: number; name: string; siteCode: string } | null;
+  jobCode: string | null; expenseType: string | null; po: { id: number; poNo: string } | null;
   createdAt: string; voucherId: number | null;
 }
 
@@ -113,7 +114,7 @@ export default function FinCashRequest() {
       <div className="vc-panel overflow-hidden">
         <table className="w-full text-[11px]">
           <thead><tr className="bg-[#0f1318]">
-            {['Request', 'Date', 'Employee', 'Site', 'Amount', 'Purpose', 'Needed By', 'Status', ''].map(h => <th key={h} className="text-left py-2.5 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">{h}</th>)}
+            {['Request', 'Date', 'Employee', 'Site', 'Job / PO', 'Expense Type', 'Amount', 'Purpose', 'Needed By', 'Status', ''].map(h => <th key={h} className="text-left py-2.5 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px]">{h}</th>)}
           </tr></thead>
           <tbody className="divide-y divide-[#1a2028]">
             {requests.map(r => (
@@ -122,6 +123,11 @@ export default function FinCashRequest() {
                 <td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.createdAt?.split('T')[0]}</td>
                 <td className="py-2.5 px-3 text-[#e2e8f0]">{r.employeeName}</td>
                 <td className="py-2.5 px-3 text-[#8899aa]">{r.site?.name || '—'}</td>
+                <td className="py-2.5 px-3 font-mono text-[10px] leading-tight">
+                  <div className="text-[#e2e8f0]">{r.jobCode || '—'}</div>
+                  {r.po && <div className="text-[#5a6878]">{r.po.poNo}</div>}
+                </td>
+                <td className="py-2.5 px-3 text-[#8899aa] text-[10px]">{r.expenseType || '—'}</td>
                 <td className="py-2.5 px-3 text-right font-mono text-[#e2e8f0]">{fmt(r.amount)}</td>
                 <td className="py-2.5 px-3 text-[#8899aa] max-w-[220px] truncate" title={r.purpose}>{r.purpose}</td>
                 <td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.neededBy?.split('T')[0] || '—'}</td>
@@ -142,7 +148,7 @@ export default function FinCashRequest() {
                 </td>
               </tr>
             ))}
-            {requests.length === 0 && <tr><td colSpan={9} className="py-10 text-center text-[#5a6878]">No cash requests yet.</td></tr>}
+            {requests.length === 0 && <tr><td colSpan={11} className="py-10 text-center text-[#5a6878]">No cash requests yet.</td></tr>}
           </tbody>
         </table>
       </div>
