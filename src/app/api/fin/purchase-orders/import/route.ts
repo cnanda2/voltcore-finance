@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import * as XLSX from 'xlsx'
+import { checkPo, denyUnlessAdmin } from '@/lib/po-rules'
 
 export const dynamic = 'force-dynamic'
 
@@ -93,7 +94,13 @@ async function handleJsonRecords(pdb: any, records: any[]) {
         descriptionOfWork: r.descriptionOfWork || null, totalAmount: Number(r.totalAmount) || 0,
         status: r.status || 'Draft',
       }
+      const problem = await checkPo(pdb, { ...data, totalAmount: r.totalAmount === '' || r.totalAmount == null ? 0 : Number(r.totalAmount), siteId: Number(r.siteId) })
+      if (problem) { errors++; errorRows.push({ row: i + 1, message: `${r.poNo}: ${problem}` }); continue }
       const existing = await pdb.finPurchaseOrder.findFirst({ where: { poNo: r.poNo } })
+      // A PO that has moved past Draft (or was raised by this app's approval flow) is not overwritten by a sheet.
+      if (existing && !['Draft', 'Active'].includes(existing.status)) {
+        errors++; errorRows.push({ row: i + 1, message: `${r.poNo}: already ${existing.status} — not updated` }); continue
+      }
       if (existing) { await pdb.finPurchaseOrder.update({ where: { id: existing.id }, data }); updated++ }
       else { await pdb.finPurchaseOrder.create({ data }); created++ }
     } catch (e) { errors++; errorRows.push({ row: i + 1, message: (e as Error).message }) }
@@ -102,6 +109,8 @@ async function handleJsonRecords(pdb: any, records: any[]) {
 }
 
 export async function POST(request: NextRequest) {
+  const denied = denyUnlessAdmin(request)
+  if (denied) return denied
   try {
     const pdb = getDbForRequest(request)
     const contentType = request.headers.get('content-type') || ''

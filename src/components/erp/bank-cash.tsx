@@ -23,7 +23,7 @@ const typeColor = (t: string | null) => {
 export default function BankCash() {
   const [accounts, setAccounts] = useState<BankAccount[]>([]);
   const [transactions, setTransactions] = useState<BankTransaction[]>([]);
-  const [cashRecords, setCashRecords] = useState<CashRecord[]>([]);
+  const [cashRecords] = useState<CashRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAccount, setSelectedAccount] = useState<number | null>(null);
   const [reportTab, setReportTab] = useState<ReportTab>('transactions');
@@ -31,14 +31,12 @@ export default function BankCash() {
   const fetchData = useCallback(async () => {
     try {
       setLoading(true);
-      const [bankRes, cashRes] = await Promise.all([fetch('/api/bank-cash'), fetch('/api/fin/petty-cash')]);
+      const bankRes = await fetch('/api/bank-cash');
       const bankJson = await bankRes.json();
-      const cashJson = await cashRes.json();
       if (bankJson.success) {
         setAccounts(bankJson.data.accounts || bankJson.data || []);
         setTransactions(bankJson.data.transactions || []);
       }
-      if (cashJson.success && Array.isArray(cashJson.data)) setCashRecords(cashJson.data);
     } catch { toast.error('Failed to fetch bank data'); }
     finally { setLoading(false); }
   }, []);

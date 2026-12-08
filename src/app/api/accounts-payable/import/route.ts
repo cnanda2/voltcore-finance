@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { checkPostedJournalEntry } from '@/lib/gl-posting'
+import { assertPermission } from '@/lib/fin-rbac'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,6 +14,7 @@ interface ImportRecord {
   amount?: number
   tax?: number
   totalAmount?: number
+  billDate?: string
   dueDate: string
   status?: string
   siteId?: number
@@ -25,11 +28,14 @@ interface ImportRecord {
 }
 
 // Commits rows already mapped and reviewed client-side (see the Upload → Map →
-// Preview import wizard). Upserts by billNo.
+// Preview import wizard). Upserts by billNo. Everything arrives as a Draft: it
+// reaches the ledger and approval only when submitted from the bill screen.
 export async function POST(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
     const body = await request.json()
+    const denied = await assertPermission(pdb, body?.actor || request.headers.get('x-actor-email') || '', 'AP_CREATE', { request, module: 'AP', entityId: 'import' })
+    if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to import purchase bills' }, { status: 403 })
     const records: ImportRecord[] = Array.isArray(body?.records) ? body.records : []
 
     if (records.length === 0) {
@@ -45,8 +51,20 @@ export async function POST(request: NextRequest) {
       if (!r.billNo || !r.vendor || isNaN(dueDate.getTime())) { skipped++; continue }
 
       try {
+        // Importing a settled bill as a draft would invite paying it twice.
+        const asked = String(r.status || '').trim()
+        if (asked && !['draft', 'pending', 'overdue'].includes(asked.toLowerCase())) {
+          errors++
+          errorRows.push({ row: i + 1, message: `${r.billNo}: a ${asked} bill cannot be imported — bills are imported as Draft` })
+          continue
+        }
         const amount = Number(r.amount) || 0
         const tax = Number(r.tax) || 0
+        if (amount < 0 || tax < 0 || Number(r.totalAmount) < 0) {
+          errors++
+          errorRows.push({ row: i + 1, message: 'Amounts cannot be negative' })
+          continue
+        }
         let siteId: number | null = r.siteId ? Number(r.siteId) : null
         if (!siteId && r.siteCode) {
           const site = await pdb.finSite.findUnique({ where: { siteCode: r.siteCode } })
@@ -105,11 +123,21 @@ export async function POST(request: NextRequest) {
           costCenter: r.costCenter?.trim() || null,
           department: r.department?.trim() || null,
           projectManager: r.projectManager?.trim() || null,
+          ...(r.billDate && !isNaN(new Date(r.billDate).getTime()) ? { billDate: new Date(r.billDate) } : {}),
           dueDate,
-          status: r.status || 'Pending',
+          status: 'Draft',
         }
 
         const existing = await pdb.accountsPayable.findFirst({ where: { billNo: r.billNo } })
+        // Only a draft that is not in the ledger can be overwritten by a sheet.
+        if (existing) {
+          const { hasPostedEntry } = await checkPostedJournalEntry(pdb, existing.billNo)
+          if (hasPostedEntry || existing.status !== 'Draft') {
+            errors++
+            errorRows.push({ row: i + 1, message: `${r.billNo}: ${hasPostedEntry ? 'already posted to the ledger' : `already ${existing.status}`} — not updated` })
+            continue
+          }
+        }
         if (existing) { await pdb.accountsPayable.update({ where: { id: existing.id }, data }); updated++ }
         else { await pdb.accountsPayable.create({ data }); created++ }
       } catch (e) {

@@ -5,6 +5,8 @@ export const dynamic = 'force-dynamic'
 
 const INCLUDE = { items: true, approvals: true }
 
+class StaleApproval extends Error {}
+
 // The approval chain every new PR goes through once submitted.
 const APPROVAL_TEMPLATE = [
   { role: 'site_engineer', label: 'Site Engineer' },
@@ -36,13 +38,18 @@ export async function POST(request: NextRequest) {
       if (pr.status !== 'Draft') {
         return NextResponse.json({ success: false, error: `Cannot submit a PR that is ${pr.status}` }, { status: 400 })
       }
+      if (pr.items.length === 0) {
+        return NextResponse.json({ success: false, error: 'Add at least one line item before submitting' }, { status: 400 })
+      }
       // (Re)seed a clean approval chain — handles both first submission and resubmission after rejection.
-      await pdb.finPRApproval.deleteMany({ where: { prId: pr.id } })
-      await pdb.finPRApproval.createMany({
-        data: APPROVAL_TEMPLATE.map((step) => ({ prId: pr.id, role: step.role, label: step.label, status: 'Pending' })),
-      })
-      const record = await pdb.finPurchaseRequisition.update({
-        where: { id: pr.id }, data: { status: 'Pending Approval', submittedBy: actor }, include: INCLUDE,
+      const record = await pdb.$transaction(async (tx) => {
+        const flipped = await tx.finPurchaseRequisition.updateMany({ where: { id: pr.id, status: 'Draft' }, data: { status: 'Pending Approval', submittedBy: actor } })
+        if (flipped.count === 0) throw new StaleApproval()
+        await tx.finPRApproval.deleteMany({ where: { prId: pr.id } })
+        await tx.finPRApproval.createMany({
+          data: APPROVAL_TEMPLATE.map((step) => ({ prId: pr.id, role: step.role, label: step.label, status: 'Pending' })),
+        })
+        return tx.finPurchaseRequisition.findUnique({ where: { id: pr.id }, include: INCLUDE })
       })
       return NextResponse.json({ success: true, data: record })
     }
@@ -71,11 +78,6 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      await pdb.finPRApproval.update({
-        where: { id: nextStep.id },
-        data: { status: action === 'approve' ? 'Approved' : 'Rejected', actedBy: actor, actedAt: new Date(), comments: comments || null },
-      })
-
       let newStatus = pr.status
       if (action === 'reject') {
         newStatus = 'Draft' // send back for rework; resubmitting resets the whole chain
@@ -84,14 +86,23 @@ export async function POST(request: NextRequest) {
         if (remaining.length === 0) newStatus = 'Approved'
       }
 
-      const record = await pdb.finPurchaseRequisition.update({
-        where: { id: pr.id }, data: { status: newStatus }, include: INCLUDE,
+      // Only act if the step is still Pending and the PR still awaiting approval,
+      // so two people clicking at once cannot both sign the same step.
+      const record = await pdb.$transaction(async (tx) => {
+        const stepDone = await tx.finPRApproval.updateMany({
+          where: { id: nextStep.id, status: 'Pending' },
+          data: { status: action === 'approve' ? 'Approved' : 'Rejected', actedBy: actor, actedAt: new Date(), comments: comments || null },
+        })
+        const prDone = await tx.finPurchaseRequisition.updateMany({ where: { id: pr.id, status: 'Pending Approval' }, data: { status: newStatus } })
+        if (stepDone.count === 0 || prDone.count === 0) throw new StaleApproval()
+        return tx.finPurchaseRequisition.findUnique({ where: { id: pr.id }, include: INCLUDE })
       })
       return NextResponse.json({ success: true, data: record })
     }
 
     return NextResponse.json({ success: false, error: `Unknown action: ${action}` }, { status: 400 })
   } catch (error) {
+    if (error instanceof StaleApproval) return NextResponse.json({ success: false, error: 'Someone else acted on this step just now — refresh and try again' }, { status: 409 })
     console.error('Error processing PR approval:', error)
     return NextResponse.json({ success: false, error: 'Failed to process approval action' }, { status: 500 })
   }

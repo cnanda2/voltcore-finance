@@ -2,7 +2,7 @@
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import {
   FileText, Plus, Upload, Pencil, Trash2, Search, Loader2, X, ChevronRight,
-  CheckCircle2, XCircle, Clock, IndianRupee, Download, FileSpreadsheet,
+  CheckCircle2, XCircle, Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -13,7 +13,10 @@ import {
 import { useTableControls, SearchInput, PaginationBar } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import ImportWizard, { type ImportField } from './_import-wizard';
-import { readJsonSafe } from '@/lib/safe-json';
+import { readJsonSafe, type SafeJson } from '@/lib/safe-json';
+
+/** The convert endpoint returns the updated PR alongside the new RFQ. */
+type SafeJsonWithPr = SafeJson & { pr?: any };
 
 /* ── Types ────────────────────────────────────────── */
 interface PRLineItem {
@@ -80,62 +83,21 @@ const PR_IMPORT_FIELDS: ImportField[] = [
   { key: 'requiredBy', label: 'Required By', type: 'date' },
   { key: 'status', label: 'Status' },
 ];
-const PR_SAMPLE_ROW = { prNo: 'PR-2026-001', date: '2026-01-05', requester: 'Rajesh Kumar', project: 'Godda Unit 5', totalEstCost: 250000, requiredBy: '2026-02-01', status: 'Pending Approval' };
+const PR_SAMPLE_ROW = { prNo: 'PR-2026-0001', date: '2026-01-05', requester: 'Rajesh Kumar', project: 'Godda Unit 5', totalEstCost: 250000, requiredBy: '2026-02-01', status: 'Draft' };
 
-/* ── Mock Data ────────────────────────────────────── */
+/* ── Constants ────────────────────────────────────── */
 const UNITS = ['pcs', 'kg', 'mtr', 'ltr', 'hr'];
 
-const APPROVAL_TEMPLATE: ApprovalStep[] = [
-  { role: 'site_engineer', label: 'Site Engineer', status: 'Pending' },
-  { role: 'project_manager', label: 'Project Manager', status: 'Pending' },
-  { role: 'procurement', label: 'Purchase', status: 'Pending' },
-  { role: 'finance', label: 'Finance', status: 'Pending' },
-];
-
-const REQUESTERS = ['Rahul Kumar', 'Priya Singh', 'Amit Joshi', 'Suresh Patel', 'Neha Gupta'];
-const PROJECTS = ['BALCO Expansion', 'NTPC Korba Stage II', 'Coal India Rajmahal', 'NTPC Ramagundam', 'BALCO Smelter', 'Coal India Dipika'];
-
-function generateMockPRs(): PurchaseRequisition[] {
-  const statuses: PurchaseRequisition['status'][] = ['Draft', 'Pending Approval', 'Approved', 'Converted to RFQ/PO'];
-  const descriptions = [
-    'Structural Steel Beams', 'Cable Trays 600mm', 'LT Motors 50HP', 'MS Pipes 6"', 'Gate Valves 12"',
-    'Distribution Transformer 500kVA', 'Control Cables 4Cx16sqmm', 'Centrifugal Pump 25HP', 'Flanges PN16',
-    'Vibration Monitor', 'Fire Hydrant System', 'Conveyor Belt 1200mm', 'Cooling Tower Fan Blades',
-    'HV Switchgear Panel', 'Compressed Air Piping',
-  ];
-
-  return Array.from({ length: 18 }, (_, i) => {
-    const idx = i + 1;
-    const si = (i * 3 + idx) % descriptions.length;
-    const li1: PRLineItem = { id: `li-${idx}-1`, description: descriptions[si], qty: 5 + (i * 3) % 45, unit: UNITS[i % UNITS.length], estCost: 1500 + (i * 280) % 12000, total: 0 };
-    const li2: PRLineItem = { id: `li-${idx}-2`, description: descriptions[(si + 4) % descriptions.length], qty: 2 + i % 20, unit: UNITS[(i + 2) % UNITS.length], estCost: 800 + (i * 150) % 6000, total: 0 };
-    const li3: PRLineItem = { id: `li-${idx}-3`, description: descriptions[(si + 8) % descriptions.length], qty: 1 + i % 10, unit: UNITS[(i + 1) % UNITS.length], estCost: 22000 + (i * 500) % 45000, total: 0 };
-    [li1, li2, li3].forEach(l => l.total = l.qty * l.estCost);
-    const items = [li1, li2, li3];
-    const totalEstCost = items.reduce((s, l) => s + l.total, 0);
-    const st = statuses[i % 4];
-    const chain = APPROVAL_TEMPLATE.map((step, si2) => {
-      if (st === 'Draft') return { ...step, status: 'Pending' as const };
-      if (st === 'Pending Approval') return { ...step, status: si2 < 1 ? 'Approved' as const : 'Pending' as const };
-      if (st === 'Approved') return { ...step, status: 'Approved' as const };
-      return { ...step, status: 'Approved' as const };
-    });
-    return {
-      id: `pr-${idx}`,
-      prNo: `PR-${String(2025000 + idx).slice(-6)}`,
-      date: new Date(2025, 0, 10 + idx).toISOString().split('T')[0],
-      requester: REQUESTERS[i % REQUESTERS.length],
-      project: PROJECTS[i % PROJECTS.length],
-      items,
-      totalEstCost,
-      requiredBy: new Date(2025, 2, 15 + (i * 7) % 30).toISOString().split('T')[0],
-      status: st,
-      approvalChain: chain,
-    };
-  });
+/** API row → screen shape: dates as YYYY-MM-DD, approvals as the chain. */
+function normalisePR(r: any): PurchaseRequisition {
+  return {
+    ...r,
+    date: r.date ? String(r.date).split('T')[0] : '',
+    requiredBy: r.requiredBy ? String(r.requiredBy).split('T')[0] : '',
+    items: r.items ?? [],
+    approvalChain: r.approvals || r.approvalChain || [],
+  };
 }
-
-const MOCK_PRS = generateMockPRs();
 
 /* ── Helpers ──────────────────────────────────────── */
 function formatINR(n: number): string {
@@ -374,16 +336,16 @@ export default function ProcurementPR() {
     setLoading(true);
     setPageError(null);
     fetch('/api/procurement/requisitions')
-      .then(res => res.json())
+      .then(res => readJsonSafe(res))
       .then(json => {
-        if (json.success && json.data?.length > 0) {
-          setRecords(json.data.map((r: any) => ({ ...r, approvalChain: r.approvals || r.approvalChain || [] })));
+        if (json.success) {
+          setRecords((json.data ?? []).map(normalisePR));
         } else {
-          setRecords(generateMockPRs());
-          toast.info('Sample purchase requisitions loaded — no server records found');
+          setRecords([]);
+          toast.error(json.error || 'Failed to load purchase requisitions');
         }
       })
-      .catch(() => { setRecords(generateMockPRs()); toast.info('Sample purchase requisitions loaded — server unavailable'); })
+      .catch(() => { setRecords([]); toast.error('Failed to load purchase requisitions'); })
       .finally(() => setLoading(false));
   }, []);
   useEffect(() => { fetchPRs(); }, [fetchPRs]);
@@ -392,12 +354,6 @@ export default function ProcurementPR() {
     window.addEventListener('finance:data-changed', onDataChanged);
     return () => window.removeEventListener('finance:data-changed', onDataChanged);
   }, [fetchPRs]);
-
-  // Upload dialog
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [uploadProcessing, setUploadProcessing] = useState(false);
-  const [uploadResult, setUploadResult] = useState<number | null>(null);
 
   // New PR form
   const [newPROpen, setNewPROpen] = useState(false);
@@ -441,14 +397,15 @@ export default function ProcurementPR() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: detailPR.id, items: editLines, totalEstCost: total }),
       });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (json.success) {
-        const updated = { ...json.data, approvalChain: json.data.approvals || [] };
+        const updated = normalisePR(json.data);
         setRecords(prev => prev.map(r => r.id === updated.id ? updated : r));
         setDetailPR(updated);
+        setEditLines(updated.items.map(it => ({ ...it })));
         toast.success('PR updated');
       } else {
-        toast.error('Failed to update PR');
+        toast.error(json.error || 'Failed to update PR');
       }
     } catch {
       toast.error('Failed to update PR');
@@ -482,13 +439,13 @@ export default function ProcurementPR() {
           items: lines,
         }),
       });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (json.success) {
-        setRecords(prev => [json.data, ...prev]);
+        setRecords(prev => [normalisePR(json.data), ...prev]);
         setNewPROpen(false);
-        toast.success('New PR created as Draft');
+        toast.success(`${json.data.prNo} created as Draft`);
       } else {
-        toast.error('Failed to create PR');
+        toast.error(json.error || 'Failed to create PR');
       }
     } catch {
       toast.error('Failed to create PR');
@@ -508,9 +465,9 @@ export default function ProcurementPR() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: pr.id }),
       });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (json.success) {
-        const updated = { ...json.pr, approvalChain: json.pr.approvals || [] };
+        const updated = normalisePR((json as SafeJsonWithPr).pr);
         setRecords(prev => prev.map(r => r.id === updated.id ? updated : r));
         if (detailPR && detailPR.id === updated.id) setDetailPR(updated);
         toast.success(`Converted to ${json.data.rfqNo} (Draft) — open RFQ Management to invite vendors and send it`);
@@ -529,30 +486,18 @@ export default function ProcurementPR() {
     if (!deleteTarget) return;
     try {
       const res = await fetch(`/api/procurement/requisitions?id=${deleteTarget.id}`, { method: 'DELETE' });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (json.success) {
         setRecords(prev => prev.filter(r => r.id !== deleteTarget.id));
         setDeleteOpen(false);
         setDeleteTarget(null);
         toast.success('PR deleted');
       } else {
-        toast.error('Failed to delete PR');
+        toast.error(json.error || 'Failed to delete PR');
       }
     } catch {
       toast.error('Failed to delete PR');
     }
-  };
-
-  /* ── Upload ── */
-  const handleUpload = () => {
-    if (!uploadFile) { toast.error('Please select a file'); return; }
-    setUploadProcessing(true);
-    setTimeout(() => {
-      const imported = 3 + Math.floor(Math.random() * 6);
-      setUploadResult(imported);
-      setUploadProcessing(false);
-      toast.success(`${imported} items imported`);
-    }, 1200);
   };
 
   /* ── Approve / Reject / Submit — persisted via API ── */
@@ -569,9 +514,9 @@ export default function ProcurementPR() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: detailPR.id, action, comments }),
       });
-      const json = await res.json();
+      const json = await readJsonSafe(res);
       if (json.success) {
-        const updated = { ...json.data, approvalChain: json.data.approvals || [] };
+        const updated = normalisePR(json.data);
         setRecords(prev => prev.map(r => r.id === updated.id ? updated : r));
         setDetailPR(updated);
         setRejectOpen(false);
@@ -631,7 +576,7 @@ export default function ProcurementPR() {
           </div>
         </div>
         <div className="flex items-center gap-2 ml-auto flex-wrap">
-          <button onClick={() => setUploadOpen(true)}
+          <button onClick={() => setImportOpen(true)}
             className="h-9 px-4 rounded-lg border border-[#252e3a] text-[#8899aa] hover:text-[#e2e8f0] hover:border-[#3a4858] transition-all text-[11px] font-medium flex items-center gap-1.5">
             <Upload size={13} /> Upload Excel
           </button>
@@ -869,9 +814,13 @@ export default function ProcurementPR() {
           </div>
           <DialogFooter className="border-t border-[#252e3a] pt-4">
             <button onClick={() => setDetailOpen(false)} className="h-9 px-4 rounded-lg border border-[#252e3a] text-[#8899aa] hover:text-[#e2e8f0] transition-all text-[11px] font-medium">Cancel</button>
-            <button onClick={saveDetail} className="h-9 px-4 rounded-lg bg-[#f5a623] text-[#0a0d12] hover:bg-[#e8991a] transition-all text-[11px] font-bold flex items-center gap-1.5">
-              <FileText size={13} /> Save Changes
-            </button>
+            {detailPR?.status === 'Draft' ? (
+              <button onClick={saveDetail} className="h-9 px-4 rounded-lg bg-[#f5a623] text-[#0a0d12] hover:bg-[#e8991a] transition-all text-[11px] font-bold flex items-center gap-1.5">
+                <FileText size={13} /> Save Changes
+              </button>
+            ) : (
+              <span className="text-[10px] text-[#5a6878] self-center">Only Draft PRs can be edited — a rejected PR returns to Draft.</span>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -924,55 +873,6 @@ export default function ProcurementPR() {
               className="h-9 px-4 rounded-lg bg-[#f5a623] text-[#0a0d12] hover:bg-[#e8991a] transition-all text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50">
               {newPRSubmitting ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
               Create PR
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* ══════════════════════════════════════════════
-          Upload Excel Dialog
-         ══════════════════════════════════════════════ */}
-      <Dialog open={uploadOpen} onOpenChange={(o) => { setUploadOpen(o); if (!o) { setUploadFile(null); setUploadResult(null); } }}>
-        <DialogContent aria-describedby={undefined} className="bg-[#161c24] border border-[#252e3a] text-[#e2e8f0] sm:max-w-md">
-          <DialogHeader className="border-b border-[#252e3a] pb-4">
-            <DialogTitle className="text-[#f5a623] text-[16px]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>
-              Bulk Upload PRs via Excel
-            </DialogTitle>
-          </DialogHeader>
-          <div className="py-5 space-y-4">
-            <div className="bg-[#0a0d12] border border-[#252e3a] rounded-lg p-4 text-center">
-              <FileSpreadsheet size={32} className="mx-auto text-[#00e676] mb-2" />
-              <p className="text-[11px] text-[#8899aa] mb-3">Upload an Excel file (.xlsx) with PR data matching the template format.</p>
-              <label className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#f5a623]/15 text-[#f5a623] hover:bg-[#f5a623]/25 transition-all text-[11px] font-semibold cursor-pointer">
-                <Upload size={14} />
-                {uploadFile ? uploadFile.name : 'Choose File'}
-                <input type="file" accept=".xlsx,.xls" onChange={e => setUploadFile(e.target.files?.[0] || null)} className="hidden" />
-              </label>
-              <div className="mt-2">
-                <button className="text-[10px] text-[#00d4ff] hover:underline flex items-center gap-1 mx-auto">
-                  <Download size={10} /> Download Template
-                </button>
-              </div>
-            </div>
-            {uploadResult !== null && (
-              <div className="bg-[#00e676]/10 border border-[#00e676]/20 rounded-lg p-3 text-center">
-                <CheckCircle2 size={18} className="mx-auto text-[#00e676] mb-1" />
-                <div className="text-[#00e676] text-[12px] font-semibold">{uploadResult} PRs imported successfully</div>
-              </div>
-            )}
-            {uploadProcessing && (
-              <div className="flex items-center justify-center gap-2 text-[#f5a623] text-[11px]">
-                <Loader2 size={14} className="animate-spin" /> Processing file...
-              </div>
-            )}
-          </div>
-          <DialogFooter className="border-t border-[#252e3a] pt-4">
-            <button onClick={() => { setUploadOpen(false); setUploadFile(null); setUploadResult(null); }}
-              className="h-9 px-4 rounded-lg border border-[#252e3a] text-[#8899aa] hover:text-[#e2e8f0] transition-all text-[11px] font-medium">Close</button>
-            <button onClick={handleUpload} disabled={!uploadFile || uploadProcessing}
-              className="h-9 px-4 rounded-lg bg-[#f5a623] text-[#0a0d12] hover:bg-[#e8991a] transition-all text-[11px] font-bold flex items-center gap-1.5 disabled:opacity-50">
-              {uploadProcessing ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-              Upload & Import
             </button>
           </DialogFooter>
         </DialogContent>

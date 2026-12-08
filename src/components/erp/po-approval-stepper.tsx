@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { useTableControls, SearchInput, PaginationBar } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import { useContractors } from './_contractor-master';
+import { useIsAdmin, ADMIN_ONLY } from './_po-admin';
 
 interface FinRec {
   id: number; poNo: string; vendorName: string; description: string; jobCode: string;
@@ -28,7 +29,7 @@ const PO_COLUMNS: ExportColumn<FinRec>[] = [
 ];
 
 const STEPS = ['Draft', 'Pending Approval', 'Approved', 'Converted to PO'];
-const POOL_INDEX: Record<string, number> = { Draft: 0, 'Pending Approval': 1, Approved: 2, 'Converted to PO': 3, Converted: 3 };
+const POOL_INDEX: Record<string, number> = { Draft: 0, Pending: 1, 'Pending Approval': 1, Approved: 2, 'Converted to PO': 3, Converted: 3 };
 const EMPTY: FormRec = { vendorName: '', description: '', jobCode: '', siteId: '', projectManager: '', totalAmount: 0 };
 const inpBox = 'w-full bg-[#0d1117] border border-[#2e3a48] rounded-lg px-3 py-2 text-[12px] text-[#e2e8f0] outline-none focus:border-[#00d4ff]/60 placeholder:text-[#5a6878]';
 
@@ -42,6 +43,7 @@ export default function PoApprovalStepper() {
   const [sites, setSites] = useState<{ id: number; name: string }[]>([]);
   const [jobs, setJobs] = useState<{ id: number; jobCode: string; siteId: number }[]>([]);
   const { options: vendorOptions } = useContractors();
+  const isAdmin = useIsAdmin();
 
   const tc = useTableControls(records, (r) => `${r.poNo} ${r.vendorName} ${r.description} ${r.jobCode}`);
 
@@ -53,14 +55,15 @@ export default function PoApprovalStepper() {
         fetch('/api/fin/sites').then(r => r.json()).catch(() => null),
         fetch('/api/fin/jobs').then(r => r.json()).catch(() => null),
       ]);
+      if (!sRes?.success || !jRes?.success) toast.error('Failed to load sites or jobs');
       if (sRes?.success) setSites((sRes.data || []).map((s: { id: number; name: string }) => ({ id: s.id, name: s.name })));
       if (jRes?.success) setJobs((jRes.data || []).map((x: { id: number; jobCode: string; siteId: number }) => ({ id: x.id, jobCode: x.jobCode, siteId: x.siteId })));
       if (j.success) {
         setRecords((j.data || []).map((po: { id: number; poNo: string; vendorName: string; descriptionOfWork: string; jobCode: string; totalAmount: number; status: string; date: string; site?: { name: string } }) => ({
           id: po.id, poNo: po.poNo, vendorName: po.vendorName || '', description: po.descriptionOfWork || '', jobCode: po.jobCode || '', totalAmount: po.totalAmount || 0, status: po.status || 'Draft', date: po.date, siteName: po.site?.name || '',
         })));
-      }
-    } catch { /* empty state */ }
+      } else toast.error(j.error || 'Failed to load purchase orders');
+    } catch { toast.error('Failed to load purchase orders'); }
     finally { setLoading(false); }
   };
 
@@ -68,7 +71,7 @@ export default function PoApprovalStepper() {
   useEffect(() => { if (records.length && (selectedId == null || !records.some(r => r.id === selectedId))) setSelectedId(records[0].id); }, [records, selectedId]);
 
   const selected = records.find(r => r.id === selectedId) || null;
-  const stepIdx = selected ? (POOL_INDEX[selected.status] ?? 0) : 0;
+  const stepIdx = selected ? (POOL_INDEX[selected.status] ?? -1) : 0;
 
   const advance = async (targetIdx: number) => {
     if (!selected) return;
@@ -92,7 +95,6 @@ export default function PoApprovalStepper() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          vendorId: '0',
           vendorName: form.vendorName,
           descriptionOfWork: form.description,
           jobCode: form.jobCode,
@@ -123,7 +125,7 @@ export default function PoApprovalStepper() {
             <p className="text-[11px] text-[#5a6878]">Walk a purchase order through Draft → Pending Approval → Approved → Converted</p>
           </div>
         </div>
-        <button onClick={() => setFormOpen(true)} className="flex items-center gap-1.5 px-3 py-2 bg-[#00d4ff] text-black text-[12px] font-bold rounded-lg hover:bg-[#00b8d6]"><Send size={13} /> New PO</button>
+        {isAdmin && <button onClick={() => setFormOpen(true)} className="flex items-center gap-1.5 px-3 py-2 bg-[#00d4ff] text-black text-[12px] font-bold rounded-lg hover:bg-[#00b8d6]"><Send size={13} /> New PO</button>}
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
@@ -132,7 +134,7 @@ export default function PoApprovalStepper() {
           <div className="p-3 border-b border-[#252e3a]"><SearchInput value={tc.search} onChange={tc.setSearch} /></div>
           <div className="max-h-[540px] overflow-y-auto divide-y divide-[#1a2028]">
             {tc.pageItems.map(r => {
-              const idx = POOL_INDEX[r.status] ?? 0;
+              const idx = POOL_INDEX[r.status] ?? -1;
               return (
                 <button key={r.id} onClick={() => setSelectedId(r.id)} className={`w-full text-left px-3 py-3 transition-colors ${selectedId === r.id ? 'bg-[#00d4ff]/10' : 'hover:bg-[#141920]'}`}>
                   <div className="flex items-center justify-between">
@@ -174,7 +176,7 @@ export default function PoApprovalStepper() {
 
               <div className="relative mb-6">
                 <div className="absolute top-4 left-4 right-4 h-0.5 bg-[#252e3a]" />
-                <div className="absolute top-4 left-4 h-0.5" style={{ height: 2, width: stepIdx === 0 ? 0 : `${(stepIdx / (STEPS.length - 1)) * 100}%`, background: '#00d4ff', transition: 'width .3s' }} />
+                <div className="absolute top-4 left-4 h-0.5" style={{ height: 2, width: stepIdx <= 0 ? 0 : `${(stepIdx / (STEPS.length - 1)) * 100}%`, background: '#00d4ff', transition: 'width .3s' }} />
                 <div className="relative flex justify-between">
                   {STEPS.map((s, i) => {
                     const done = i < stepIdx; const current = i === stepIdx;
@@ -191,15 +193,18 @@ export default function PoApprovalStepper() {
               </div>
 
               <div className="flex flex-wrap gap-2">
-                {stepIdx > 0 && (
+                {!isAdmin && <span className="px-4 py-2 bg-[#252e3a] text-[#8899aa] text-[12px] font-bold rounded-lg">{ADMIN_ONLY}</span>}
+                {isAdmin && stepIdx > 0 && (
                   <button onClick={() => advance(stepIdx - 1)} disabled={saving} className="flex items-center gap-1.5 px-4 py-2 bg-[#252e3a] text-[#8899aa] text-[12px] font-bold rounded-lg hover:text-[#e2e8f0] disabled:opacity-50"><ArrowLeft size={13} /> Revert to {STEPS[stepIdx - 1]}</button>
                 )}
-                {stepIdx < STEPS.length - 1 ? (
+                {!isAdmin ? null : stepIdx < 0 ? (
+                  <span className="px-4 py-2 bg-[#252e3a] text-[#8899aa] text-[12px] font-bold rounded-lg">Status is {selected.status} — not part of the approval flow</span>
+                ) : stepIdx < STEPS.length - 1 ? (
                   <button onClick={() => advance(stepIdx + 1)} disabled={saving} className="flex items-center gap-1.5 px-4 py-2 bg-[#00d4ff] text-black text-[12px] font-bold rounded-lg hover:bg-[#00b6d6] disabled:opacity-50">{saving ? 'Advancing…' : `Advance to ${STEPS[stepIdx + 1]}`} <ChevronRight size={13} /></button>
                 ) : (
                   <span className="flex items-center gap-1.5 px-4 py-2 bg-[#00e676]/15 text-[#00e676] text-[12px] font-bold rounded-lg"><Check size={13} /> PO Converted</span>
                 )}
-                <div className="ml-auto"><ExportButton records={tc.pageItems} columns={PO_COLUMNS} filename="po-approval" /></div>
+                <div className="ml-auto"><ExportButton records={tc.filtered} columns={PO_COLUMNS} filename="po-approval" /></div>
               </div>
             </>
           )}

@@ -139,6 +139,29 @@ async function resolveApprovedTax(pdb: any, amount: number, taxCodeId: unknown) 
   } as const
 }
 
+/** Ledger entry for a bill. A Draft is not in the books; it posts when submitted. */
+async function postBillToLedger(tx: any, bill: any, inputAccountCode: string | null | undefined) {
+  await postJournalEntry(tx, {
+    prefix: 'JE-AP',
+    voucherType: 'Journal',
+    // The liability arises on the supplier's bill date, not when it falls due.
+    entryDate: bill.billDate ?? bill.dueDate,
+    description: `AP Bill ${bill.billNo} - ${bill.vendor}`,
+    reference: bill.billNo,
+    siteId: bill.siteId,
+    jobCode: bill.jobCode,
+    poNo: bill.po?.poNo || 'NA',
+    costCenter: bill.costCenter,
+    department: bill.department,
+    projectManager: bill.projectManager,
+    lines: [
+      { accountCode: GL_ACCOUNTS.INVENTORY, debit: bill.amount, credit: 0 },
+      ...(bill.tax > 0 && inputAccountCode ? [{ accountCode: inputAccountCode, debit: bill.tax, credit: 0 }] : []),
+      { accountCode: GL_ACCOUNTS.VENDOR_PAYABLE, debit: 0, credit: bill.totalAmount },
+    ],
+  })
+}
+
 export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
@@ -158,6 +181,16 @@ export async function POST(request: NextRequest) {
     const body = await request.json()
     if (!body.billDate || Number.isNaN(new Date(body.billDate).getTime())) {
       return NextResponse.json({ success: false, error: 'A valid supplier bill date is required' }, { status: 400 })
+    }
+    if (!String(body.vendor ?? '').trim()) {
+      return NextResponse.json({ success: false, error: 'Vendor is required' }, { status: 400 })
+    }
+    if (!body.dueDate || Number.isNaN(new Date(body.dueDate).getTime())) {
+      return NextResponse.json({ success: false, error: 'A valid due date is required' }, { status: 400 })
+    }
+    // Approved / Paid are reached through approval and payment, never on entry.
+    if (body.status !== undefined && body.status !== 'Draft' && body.status !== 'Pending') {
+      return NextResponse.json({ success: false, error: 'A new bill can only be saved as Draft or submitted for approval' }, { status: 400 })
     }
     const pdb = getDbForRequest(request)
     const lineResult = normalizeApLines(body.lines)
@@ -209,27 +242,7 @@ export async function POST(request: NextRequest) {
             include: { po: { select: { poNo: true } }, lines: { orderBy: { id: 'asc' } } },
           }))
 
-      await postJournalEntry(tx, {
-        prefix: 'JE-AP',
-        voucherType: 'Journal',
-        // The liability arises on the supplier's bill date, not when it falls due.
-        entryDate: created.billDate ?? created.dueDate,
-        description: `AP Bill ${created.billNo} - ${created.vendor}`,
-        reference: created.billNo,
-        siteId: created.siteId,
-        jobCode: created.jobCode,
-        poNo: created.po?.poNo || 'NA',
-        costCenter: created.costCenter,
-        department: created.department,
-        projectManager: created.projectManager,
-        lines: [
-          { accountCode: GL_ACCOUNTS.INVENTORY, debit: created.amount, credit: 0 },
-          ...(created.tax > 0 && tax.taxCode?.inputAccountCode
-            ? [{ accountCode: tax.taxCode.inputAccountCode, debit: created.tax, credit: 0 }]
-            : []),
-          { accountCode: GL_ACCOUNTS.VENDOR_PAYABLE, debit: 0, credit: created.totalAmount },
-        ],
-      })
+      if (created.status !== 'Draft') await postBillToLedger(tx, created, tax.taxCode?.inputAccountCode)
       return created
     })
 
@@ -253,7 +266,8 @@ export async function POST(request: NextRequest) {
     })
 
     return NextResponse.json({ success: true, data: record }, { status: 201 })
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.code === 'P2002') return NextResponse.json({ success: false, error: 'A bill with this number already exists' }, { status: 409 })
     console.error('Error creating AP record:', error)
     return NextResponse.json({ success: false, error: 'Failed to create record' }, { status: 500 })
   }
@@ -315,6 +329,29 @@ export async function PUT(request: NextRequest) {
       ])
       return NextResponse.json({ success: true, data: record })
     }
+    // Invoice matching from the PO Register: set or clear the bill's PO. It is a
+    // reference only, so it is allowed on posted bills — amounts are untouched.
+    if (body.action === 'link-po') {
+      const pdb = getDbForRequest(request)
+      const bill = await pdb.accountsPayable.findUnique({ where: { id: Number(id) } })
+      if (!bill) return NextResponse.json({ success: false, error: 'AP bill not found' }, { status: 404 })
+      const actor = request.cookies.get('erp_user_email')?.value || body.actor || request.headers.get('x-actor-email') || ''
+      const denied = await assertPermission(pdb, actor, 'AP_EDIT', { request, module: 'AP', entityId: String(id) })
+      if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to edit AP bills' }, { status: 403 })
+      let poId: number | null = null
+      if (body.poId) {
+        const po = await pdb.finPurchaseOrder.findUnique({ where: { id: Number(body.poId) }, select: { id: true, vendorName: true, siteId: true } })
+        if (!po) return NextResponse.json({ success: false, error: 'Purchase order not found' }, { status: 404 })
+        const refuse = (error: string) => NextResponse.json({ success: false, error }, { status: 409 })
+        if (bill.poId && bill.poId !== po.id) return refuse('This bill is already linked to another PO')
+        if (['Rejected', 'Cancelled'].includes(bill.status)) return refuse(`A ${bill.status} bill cannot be linked`)
+        if (bill.vendor.trim().toLowerCase() !== po.vendorName.trim().toLowerCase()) return refuse('The bill is from a different vendor than the PO')
+        if (bill.siteId && bill.siteId !== po.siteId) return refuse('The bill belongs to a different site than the PO')
+        poId = po.id
+      }
+      const record = await pdb.accountsPayable.update({ where: { id: bill.id }, data: { poId } })
+      return NextResponse.json({ success: true, data: record })
+    }
     if (!data.billDate || Number.isNaN(new Date(data.billDate).getTime())) {
       return NextResponse.json({ success: false, error: 'A valid supplier bill date is required' }, { status: 400 })
     }
@@ -330,8 +367,20 @@ export async function PUT(request: NextRequest) {
       lineData = lineResult.lines
     }
 
+    // An edit can keep the status or move between Draft and Pending only.
+    if (data.status !== undefined && data.status !== existing.status && !['Draft', 'Pending'].includes(data.status)) {
+      return NextResponse.json({ success: false, error: `A bill cannot be set to ${data.status} by editing it — use approval or payment` }, { status: 409 })
+    }
+
     // Check if AP bill has a posted journal entry — if so, require debit note/reversal instead
     const { hasPostedEntry, entry } = await checkPostedJournalEntry(pdb, existing.billNo)
+    // Older drafts were posted when saved: let them be submitted as they stand.
+    if (hasPostedEntry && existing.status === 'Draft' && data.status === 'Pending' && Number(data.amount) === existing.amount) {
+      const denied = await assertPermission(pdb, body.actor || '', 'AP_EDIT', { request, module: 'AP', entityId: String(id) })
+      if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to edit AP bills' }, { status: 403 })
+      const submitted = await pdb.accountsPayable.update({ where: { id: existing.id }, data: { status: 'Pending' }, include: { po: { select: { id: true, poNo: true } }, lines: { orderBy: { id: 'asc' } } } })
+      return NextResponse.json({ success: true, data: submitted })
+    }
     if (hasPostedEntry) {
       return NextResponse.json({
         success: false,
@@ -375,13 +424,18 @@ export async function PUT(request: NextRequest) {
     })
     updateData.billDate = new Date(updateData.billDate)
     if (updateData.dueDate) updateData.dueDate = new Date(updateData.dueDate)
-    const record = await pdb.accountsPayable.update({
-      where: { id },
-      data: {
-        ...updateData,
-        ...(lineData !== undefined ? { lines: { deleteMany: {}, create: lineData } } : {}),
-      },
-      include: { po: { select: { id: true, poNo: true } }, lines: { orderBy: { id: 'asc' } } },
+    const record = await pdb.$transaction(async (tx: any) => {
+      const updated = await tx.accountsPayable.update({
+        where: { id: existing.id },
+        data: {
+          ...updateData,
+          ...(lineData !== undefined ? { lines: { deleteMany: {}, create: lineData } } : {}),
+        },
+        include: { po: { select: { id: true, poNo: true } }, lines: { orderBy: { id: 'asc' } } },
+      })
+      // A draft being submitted enters the ledger now.
+      if (existing.status === 'Draft' && updated.status !== 'Draft') await postBillToLedger(tx, updated, tax.taxCode?.inputAccountCode)
+      return updated
     })
     if (record.status === 'Paid' && before?.status !== 'Paid') {
       notifyFinance(pdb, {

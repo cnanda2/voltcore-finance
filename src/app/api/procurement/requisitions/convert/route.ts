@@ -4,6 +4,8 @@ import { nextSeriesCode, withCodeRetry } from '@/lib/auto-number'
 
 export const dynamic = 'force-dynamic'
 
+class AlreadyConverted extends Error {}
+
 // Convert an Approved purchase requisition into an RFQ (line items copied over).
 // PR status becomes 'Converted to RFQ/PO'. The RFQ starts as a Draft with no
 // vendors: the next step is RFQ Management (invite vendors, send, record bids),
@@ -32,6 +34,10 @@ export async function POST(request: NextRequest) {
       () => nextSeriesCode(pdb, 'rfq'),
       (rfqNo) =>
         pdb.$transaction(async (tx) => {
+          // Flip the status first, only if still Approved, so two simultaneous
+          // converts cannot both create an RFQ.
+          const flipped = await tx.finPurchaseRequisition.updateMany({ where: { id, status: 'Approved' }, data: { status: 'Converted to RFQ/PO' } })
+          if (flipped.count === 0) throw new AlreadyConverted()
           const created = await tx.finRFQ.create({
             data: {
               rfqNo,
@@ -46,13 +52,13 @@ export async function POST(request: NextRequest) {
                 : undefined,
             },
           })
-          await tx.finPurchaseRequisition.update({ where: { id }, data: { status: 'Converted to RFQ/PO' } })
           return created
         }),
     )
     const updatedPR = await pdb.finPurchaseRequisition.findUnique({ where: { id }, include: { items: true, approvals: true } })
     return NextResponse.json({ success: true, data: rfq, pr: updatedPR })
   } catch (error) {
+    if (error instanceof AlreadyConverted) return NextResponse.json({ success: false, error: 'This PR has already been converted — refresh to see its RFQ' }, { status: 409 })
     console.error('Error converting PR to RFQ:', error)
     return NextResponse.json({ success: false, error: 'Failed to convert PR' }, { status: 500 })
   }

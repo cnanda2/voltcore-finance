@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { nextSeriesCode } from '@/lib/auto-number'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
+import { denyUnlessAdmin, approvedTaxCode } from '@/lib/po-rules'
 import { canAwardRfq, allocateAllToVendor, summariseAllocation, type Allocation } from '@/lib/rfq-evaluation'
 
 export const dynamic = 'force-dynamic'
@@ -24,9 +25,12 @@ class AwardConflict extends Error {}
 // and reported back in `unallocatedLines`.
 //
 // Shared PO fields: siteId, jobCode, date?, costCenter?, department?,
-// projectManager?, paymentTerms?, instructions?, taxPercent?, awardNote?, actor?
+// projectManager?, paymentTerms?, instructions?, taxCodeId?, awardNote?, actor?
 // Per vendor: freightByVendor?: { [vendorId]: number }
 export async function POST(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  // Awarding raises purchase orders.
+  const denied = denyUnlessAdmin(request)
+  if (denied) return denied
   try {
     const { id } = await ctx.params
     const rfqId = Number(id)
@@ -84,8 +88,10 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
     if (!job) return fail('Job not found')
     if (job.siteId !== siteId) return fail(`Job ${jobCode} does not belong to the selected site`)
 
-    const taxPercent = body.taxPercent == null || body.taxPercent === '' ? 0 : Number(body.taxPercent)
-    if (!Number.isFinite(taxPercent) || taxPercent < 0 || taxPercent > 100) return fail('Tax % must be between 0 and 100')
+    const taxCode = body.taxCodeId ? await approvedTaxCode(pdb, body.taxCodeId) : null
+    if (body.taxCodeId && !taxCode) return fail('That tax code is not approved')
+    if (!taxCode && body.taxPercent != null && body.taxPercent !== '' && Number(body.taxPercent) !== 0) return fail('GST comes from an approved tax code — choose one')
+    const taxPercent = taxCode?.rate ?? 0
     const freightByVendor: Record<number, number> = {}
     // Back-compat: a single `freight` applies to a best-fit (single-vendor) award.
     if (body.freight != null && body.freight !== '' && vendorIds.length === 1) freightByVendor[vendorIds[0]] = Number(body.freight)
@@ -103,6 +109,7 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
       body.paymentTerms ? String(body.paymentTerms) : '',
       body.instructions ? String(body.instructions) : '',
       awardNote ? `Award note: ${awardNote}` : '',
+      taxCode ? `GST as per tax code ${taxCode.code}` : '',
       `Against ${rfq.rfqNo}`,
     ].filter(Boolean)
 

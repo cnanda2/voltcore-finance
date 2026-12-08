@@ -32,7 +32,7 @@ export async function PUT(request: NextRequest, ctx: { params: Promise<{ id: str
     const body = await request.json()
     const { lineItems, bids, vendorIds, vendorBidVendorId, allowLate, confirmDropBids, ...raw } = body
     const pdb = getDbForRequest(request)
-    const current = await pdb.finRFQ.findUnique({ where: { id: rfqId }, include: { bids: true } })
+    const current = await pdb.finRFQ.findUnique({ where: { id: rfqId }, include: { bids: true, lineItems: { orderBy: { id: 'asc' } } } })
     if (!current) return fail('RFQ not found', 404)
 
     // ── Mode 1: record one vendor's response ─────────────────────────────
@@ -102,35 +102,62 @@ export async function PUT(request: NextRequest, ctx: { params: Promise<{ id: str
       data.status = raw.status
     }
 
-    const lineItemsTouched = Array.isArray(lineItems)
-    const vendorsTouched = Array.isArray(vendorIds)
-    if (locked && (lineItemsTouched || vendorsTouched || data.issueDate || data.responseDeadline)) {
-      return fail(`A ${current.status} RFQ cannot have its dates, vendors or line items changed`, 409)
-    }
+    const day = (d: Date) => d.toISOString().slice(0, 10)
+    // The edit form always resends dates, vendors and line items. Only real
+    // differences from the stored RFQ count as changes.
+    if (data.issueDate && day(data.issueDate) === day(current.issueDate)) delete data.issueDate
+    if (data.responseDeadline && day(data.responseDeadline) === day(current.responseDeadline)) delete data.responseDeadline
 
-    const nextVendorIds: number[] = vendorsTouched
-      ? [...new Set<number>(vendorIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))]
-      : current.vendorIds
-    if (vendorsTouched) data.vendorIds = nextVendorIds
-
-    // Work out which existing line items survive the edit (matched by id).
-    const existingLines = await pdb.finRFQLineItem.findMany({ where: { rfqId }, select: { id: true } })
-    const existingIds = new Set(existingLines.map(e => e.id))
-    const incoming = lineItemsTouched
+    const incoming: Array<{ id: number; fields: { description: string; qty: number; unit: string } }> = Array.isArray(lineItems)
       ? lineItems
           .filter((li: any) => String(li?.description ?? '').trim())
           .map((li: any) => ({
             id: Number(li.id),
-            fields: { description: String(li.description).trim(), qty: Number(li.qty) || 0, unit: li.unit || 'Nos' },
+            fields: { description: String(li.description).trim(), qty: Number(li.qty), unit: li.unit || 'Nos' },
           }))
       : []
-    const keptIds = new Set<number>(incoming.filter((li: { id: number }) => existingIds.has(li.id)).map((li: { id: number }) => li.id))
+    const badLine = incoming.find(li => !Number.isFinite(li.fields.qty) || li.fields.qty <= 0)
+    if (badLine) return fail(`Quantity for "${badLine.fields.description}" must be greater than zero`)
+    const sameLines = incoming.length === current.lineItems.length && incoming.every(li => {
+      const cur = current.lineItems.find(c => c.id === li.id)
+      return !!cur && cur.description === li.fields.description && cur.qty === li.fields.qty && cur.unit === li.fields.unit
+    })
+    const lineItemsTouched = Array.isArray(lineItems) && !sameLines
+
+    const parsedVendorIds: number[] | null = Array.isArray(vendorIds)
+      ? [...new Set<number>(vendorIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0))]
+      : null
+    const sameVendors = !!parsedVendorIds && parsedVendorIds.length === current.vendorIds.length
+      && parsedVendorIds.every(v => current.vendorIds.includes(v))
+    const vendorsTouched = !!parsedVendorIds && !sameVendors
+
+    if (locked && (lineItemsTouched || vendorsTouched || data.issueDate || data.responseDeadline)) {
+      return fail(`A ${current.status} RFQ cannot have its dates, vendors or line items changed`, 409)
+    }
+
+    const nextVendorIds: number[] = vendorsTouched ? parsedVendorIds! : current.vendorIds
+    if (vendorsTouched) {
+      // Vendors already invited may have left the master since; only newly added ones are checked.
+      const added = nextVendorIds.filter(v => !current.vendorIds.includes(v))
+      if (added.length && (await pdb.finVendor.count({ where: { id: { in: added } } })) !== added.length) {
+        return fail('An invited vendor is not in the vendor master')
+      }
+      data.vendorIds = nextVendorIds
+    }
+
+    // Work out which existing line items survive the edit (matched by id).
+    const existingIds = new Set(current.lineItems.map(e => e.id))
+    const keptIds = new Set<number>(incoming.filter(li => existingIds.has(li.id)).map(li => li.id))
     const removedLineIds = lineItemsTouched ? [...existingIds].filter(x => !keptIds.has(x)) : []
 
-    if (data.status === 'Sent') {
+    // An issued RFQ (or one being issued now) must keep at least one vendor and one line.
+    const targetStatus = data.status ?? current.status
+    if (targetStatus === 'Sent' || targetStatus === 'Responses Received') {
       const lineCount = lineItemsTouched ? incoming.length : existingIds.size
       if (nextVendorIds.length === 0 || lineCount === 0) {
-        return fail('An RFQ needs at least one invited vendor and one line item before it is Sent')
+        return fail(data.status === 'Sent'
+          ? 'An RFQ needs at least one invited vendor and one line item before it is Sent'
+          : `A ${current.status} RFQ must keep at least one invited vendor and one line item — cancel it instead`)
       }
     }
 

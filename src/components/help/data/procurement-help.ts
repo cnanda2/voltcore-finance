@@ -152,17 +152,20 @@ If it says *"No bids recorded for this RFQ yet"*, enter bids in **RFQ Management
     relatedModule: 'procurement-po-register',
     keywords: [
       'po register', 'po', 'purchase order', 'purchase orders', 'register', 'print po',
-      'pdf', 'overdue delivery', 'ready to pay', 'new po', 'gst', 'cgst', 'sgst',
+      'pdf', 'overdue delivery', 'receipt', 'grn', 'invoice match', 'match bill', 'new po', 'gst', 'tax code',
     ],
-    summary: 'Filter POs, preview the document and print/save as PDF.',
+    summary: 'All purchase orders with their receipts and bills; record a receipt, match bills, print.',
     body: `### Purchase Order Register
 
-- **New PO** to create one; each PO carries a **site code** and **job code**.
-- Filter by **Project**, **Vendor** and **Status**, or tick **Overdue Deliveries Only** / **Ready to Pay**.
-- Open a PO for details: vendor, project, status, total value, required date, delivery address.
-- **Preview** shows the formal Purchase Order document with subtotal, **CGST/SGST** and grand total — use **Print / Save PDF**.
+The register lists the same purchase orders as **Purchase Orders**, **PO Approval** and **GRN 3-Way Match** — there is one list.
 
-**Delivery status:** Full · Partial · Pending · Overdue.`,
+- Filter by **Site**, **Vendor** and **Status**, or tick **Overdue Deliveries Only** (required date passed, not fully received).
+- Click a PO number to see its **lines and receipts** and its **bills**.
+- **Record receipt (GRN)** opens a new goods receipt for that PO; received quantities come only from GRNs, so stock and the 3-way match stay in step.
+- **Invoice matching** compares the bills linked to the PO (before GST) with the value received. Use **Match** to link a bill from the same vendor, or unlink one.
+- **Print** shows the formal PO with subtotal, freight, **GST from the PO's approved tax code** and grand total.
+
+Only an **Admin** can create, edit, approve or delete purchase orders.`,
     links: [{ label: 'PO Approval', moduleId: 'po-approval-stepper' }],
   },
   {

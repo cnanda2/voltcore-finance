@@ -24,6 +24,7 @@ export const NUMBER_SERIES = {
   receipt:  () => ({ model: 'finReceipt', field: 'receiptNo', prefix: `RCT-${year()}-`, pad: 4 }),
   claim:    () => ({ model: 'finExpenseClaim',  field: 'claimNo',   prefix: `EC-${year()}-`,  pad: 3 }),
   rfq:      () => ({ model: 'finRFQ',           field: 'rfqNo',     prefix: `RFQ-${year()}-`, pad: 3 }),
+  pr:       () => ({ model: 'finPurchaseRequisition', field: 'prNo', prefix: `PR-${year()}-`, pad: 4 }),
   subcontract: () => ({ model: 'finSubcontract', field: 'subcontractNo', prefix: `SC-${year()}-`, pad: 3 }),
 } as const
 

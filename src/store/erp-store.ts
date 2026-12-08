@@ -14,7 +14,7 @@ export const MODULE_TREE: Record<string, string[]> = {
   projects: ['projects', 'project-list', 'project-hierarchy', 'budget', 'boq-entry', 'job-progress', 'sites', 'scrap-entry'],
   assets: ['assets', 'equipment', 'permits', 'safety'],
   // A dedicated "self-service" group for employees
-  'self-service': ['my-dashboard', 'my-attendance', 'my-leave', 'my-tours', 'my-requests', 'my-profile', 'my-notices', 'my-payslips', 'my-documents', 'my-shifts', 'my-cash-requests'],
+  'self-service': ['my-dashboard', 'my-attendance', 'my-leave', 'my-tours', 'my-requests', 'my-profile', 'my-notices', 'my-payslips', 'my-documents', 'my-shifts'],
   system: ['system', 'reports', 'settings', 'user-management', 'onboarding-approvals', 'requests', 'notice-board'],
   reports: ['reports', 'report-manpower', 'report-attendance', 'report-payroll', 'report-leave', 'report-tour', 'report-late-fine', 'report-onboarding', 'report-turnover', 'report-training', 'report-notices', 'report-dispatch'],
   // Category groups (like HRMS / Organization)
@@ -23,7 +23,7 @@ export const MODULE_TREE: Record<string, string[]> = {
   inventory: ['site-store', 'material-receipt', 'material-issue-wip', 'stock-ledger', 'scrap-entry'],
   'sales-billing': ['sales-orders', 'sales-quotations', 'ra-work-slider', 'sales-tax-invoices', 'receipt-entry', 'fin-credit-notes', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-client-accounts'],
   'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
-  'petty-cash': ['fin-petty-cash-custodian', 'fin-petty-cash', 'fin-petty-cash-approval-queue', 'fin-petty-cash-replenishment', 'fin-petty-cash-fund-allocation', 'fin-petty-cash-ledger', 'fin-petty-cash-reconciliation', 'fin-fund-master', 'fin-cash-request'],
+  'petty-cash': ['fin-petty-cash-ho', 'fin-petty-cash-site'],
   mis: ['report-drilldown', 'po-cost-tree', 'customer-profitability', 'budget'],
 }
 
@@ -88,9 +88,8 @@ export type ModuleId =
   | 'finance-dashboard' | 'chart-of-accounts' | 'ledger' | 'accounts-payable' | 'accounts-receivable'
   | 'journal-entries' | 'bank-cash' | 'taxation' | 'budget' | 'financial-reports'
    | 'finance' | 'create-journal-entry' | 'fin-sites' | 'fin-jobs' | 'fin-items' | 'fin-clients' | 'fin-parties'
-    | 'fin-invoices' | 'fin-payments' | 'fin-payment-advices' | 'fin-petty-cash' | 'fin-profit-loss' | 'fin-bank-reconciliation' | 'tally-sync' | 'notifications-ultra'
+    | 'fin-invoices' | 'fin-payments' | 'fin-payment-advices' | 'fin-petty-cash' | 'fin-petty-cash-ho' | 'fin-petty-cash-site' | 'fin-profit-loss' | 'fin-bank-reconciliation' | 'tally-sync' | 'notifications-ultra'
     | 'fin-purchase-orders' | 'fin-credit-notes' | 'fin-expense-claims' | 'fin-site-expenses' | 'fin-work-orders' | 'fin-client-follow-up'
-    | 'fin-petty-cash-custodian' | 'fin-petty-cash-approval-queue' | 'fin-petty-cash-replenishment' | 'fin-petty-cash-fund-allocation' | 'fin-petty-cash-ledger' | 'fin-petty-cash-reconciliation' | 'fin-fund-master' | 'fin-cash-request'
   | 'fin-user-management'
    // Purchase Management sub-modules
    | 'procurement-pr' | 'procurement-rfq' | 'procurement-po-register' | 'procurement-vendors' | 'procurement-material-tracking' | 'procurement-subcontracts'
@@ -132,7 +131,6 @@ export type ModuleId =
   | 'my-payslips'
   | 'my-documents'
   | 'my-shifts'
-  | 'my-cash-requests'
   // Admin requests view
   | 'requests'
   | 'notice-board'
@@ -302,16 +300,8 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'financial-reports', icon: 'PieChart', label: 'Financial Reports', section: 'Reports & Analysis' },
   ],
   'petty-cash': [
-    // Listed in process order: set up the fund → fund the site → spend → approve → top up → close the books.
-    { id: 'fin-petty-cash-custodian', icon: 'Wallet', label: 'Custodian Dashboard', section: 'Petty Cash' },
-    { id: 'fin-fund-master', icon: 'PiggyBank', label: '1. Fund Master', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-fund-allocation', icon: 'Landmark', label: '2. Fund Allocation', section: 'Petty Cash' },
-    { id: 'fin-cash-request', icon: 'Banknote', label: '3. Cash Requests', section: 'Petty Cash' },
-    { id: 'fin-petty-cash', icon: 'Wallet', label: '4. Vouchers', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-approval-queue', icon: 'ListChecks', label: '5. Approval Queue', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-replenishment', icon: 'HandCoins', label: '6. Replenishment', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-ledger', icon: 'BookOpen', label: '7. Ledger', section: 'Petty Cash' },
-    { id: 'fin-petty-cash-reconciliation', icon: 'Scale', label: '8. Reconciliation', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-ho', icon: 'Building', label: 'HO Petty Cash', section: 'Petty Cash' },
+    { id: 'fin-petty-cash-site', icon: 'MapPin', label: 'Site Petty Cash', section: 'Petty Cash' },
   ],
   mis: [
     { id: 'report-drilldown', icon: 'BarChart3', label: 'Site / Job P&L Drill-down', section: 'MIS' },
@@ -374,7 +364,6 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'my-payslips', icon: 'IndianRupee', label: 'My Payslips', section: 'My Portal' },
     { id: 'my-documents', icon: 'FolderOpen', label: 'My Documents', section: 'My Portal' },
     { id: 'my-shifts', icon: 'RotateCcw', label: 'My Shifts', section: 'My Portal' },
-    { id: 'my-cash-requests', icon: 'HandCoins', label: 'My Cash Requests', section: 'My Portal' },
   ],
 };
 
@@ -453,14 +442,8 @@ export const MODULE_CONFIG: Record<string, ModuleConfig> = {
   'po-cost-tree': { title: 'PO-wise Cost Tree', breadcrumb: 'Finance › Reporting › Cost Tree' },
   'customer-profitability': { title: 'Customer-wise Profitability', breadcrumb: 'Finance › MIS › Customer Profitability' },
   'fin-petty-cash': { title: 'Petty Cash', breadcrumb: 'Finance › Petty Cash' },
-  'fin-petty-cash-custodian': { title: 'Custodian Dashboard', breadcrumb: 'Finance › Petty Cash › Custodian Dashboard' },
-  'fin-petty-cash-approval-queue': { title: 'Approval Queue', breadcrumb: 'Finance › Petty Cash › Approval Queue' },
-  'fin-petty-cash-replenishment': { title: 'Replenishment Request', breadcrumb: 'Finance › Petty Cash › Replenishment Request' },
-  'fin-petty-cash-fund-allocation': { title: 'Fund Allocation', breadcrumb: 'Finance › Petty Cash › Fund Allocation' },
-  'fin-petty-cash-ledger': { title: 'Petty Cash Ledger', breadcrumb: 'Finance › Petty Cash › Ledger' },
-  'fin-petty-cash-reconciliation': { title: 'Cash Reconciliation', breadcrumb: 'Finance › Petty Cash › Reconciliation' },
-  'fin-fund-master': { title: 'Fund Master', breadcrumb: 'Finance › Petty Cash › Fund Master' },
-  'fin-cash-request': { title: 'Cash Requests', breadcrumb: 'Finance › Petty Cash › Cash Requests' },
+  'fin-petty-cash-ho': { title: 'HO Petty Cash', breadcrumb: 'Petty Cash › HO Petty Cash' },
+  'fin-petty-cash-site': { title: 'Site Petty Cash', breadcrumb: 'Petty Cash › Site Petty Cash' },
   'fin-payments': { title: 'Payment Center', breadcrumb: 'Finance › Payment Center' },
   'fin-payment-advices': { title: 'Payment Advices', breadcrumb: 'Finance › Payment Advices' },
   'fin-credit-notes': { title: 'Credit Notes', breadcrumb: 'Sales › Credit Notes' },
@@ -542,7 +525,6 @@ export const MODULE_CONFIG: Record<string, ModuleConfig> = {
   'my-payslips':  { title: 'My Payslips',  breadcrumb: 'My Portal › Payslips' },
   'my-documents': { title: 'My Documents', breadcrumb: 'My Portal › Documents' },
   'my-shifts':    { title: 'My Shifts',    breadcrumb: 'My Portal › Shifts' },
-  'my-cash-requests': { title: 'My Cash Requests', breadcrumb: 'My Portal › Cash Requests' },
   'notice-board': { title: 'Notice Board', breadcrumb: 'System › Notice Board' },
   notifications: { title: 'Notifications', breadcrumb: 'My Portal › Notifications' },
 };

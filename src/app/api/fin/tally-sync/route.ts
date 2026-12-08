@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import * as XLSX from 'xlsx'
+import { isTenantAdmin } from '@/lib/fin-rbac'
 
 export const dynamic = 'force-dynamic'
 
@@ -178,6 +179,8 @@ export async function POST(request: NextRequest) {
             const isDebit = num(record.debit) > 0
 
             if (record.sheet?.includes('Purchase')) {
+              // Only an Admin can create purchase orders.
+              if (!isTenantAdmin(request)) { skipped++; continue }
               await pdb.finPurchaseOrder.create({
                 data: {
                   poNo: str(record.vchNo) || `TALLY-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,

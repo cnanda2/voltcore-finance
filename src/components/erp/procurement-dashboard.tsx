@@ -6,6 +6,7 @@ import {
   FileEdit, ShoppingBag, Package, Clock, ClipboardList, ArrowRight,
   Scale, TrendingUp, AlertTriangle, Inbox,
 } from 'lucide-react'
+import { toast } from 'sonner'
 
 type ModuleTarget = Parameters<ReturnType<typeof useERPStore>['setActiveModule']>[0]
 
@@ -22,7 +23,7 @@ const KPIS: KpiDef[] = [
   { key: 'pr', label: 'PRs Awaiting Approval', hint: 'Purchase requisitions pending sign-off', icon: FileEdit, color: '#f5a623', target: 'procurement-pr' },
   { key: 'po', label: 'Pending POs', hint: 'Purchase orders pending approval', icon: ShoppingBag, color: '#00d4ff', target: 'po-approval-stepper' },
   { key: 'grn', label: 'GRNs Awaiting Posting', hint: 'Receipts not yet posted to inventory', icon: Package, color: '#00e676', target: 'grn-3way-match' },
-  { key: 'aging', label: 'Aging Open POs', hint: 'Open POs older than 30 days', icon: Clock, color: '#ff3d3d', target: 'procurement-po-register' },
+  { key: 'aging', label: 'Aging Open POs', hint: 'Open POs older than 30 days', icon: Clock, color: '#ff3d3d', target: 'fin-purchase-orders' },
 ]
 
 interface RecentGrn { id: number; grnNo: string; grnDate: string; vendorName?: string | null; status: string }
@@ -45,8 +46,10 @@ export function ProcurementDashboard() {
       try {
         const r = await fetch(url)
         const j = await r.json()
-        return j?.success && Array.isArray(j.data) ? j.data : []
-      } catch { return [] }
+        if (j?.success && Array.isArray(j.data)) return j.data
+      } catch { /* reported below */ }
+      toast.error('Some purchase figures failed to load', { id: 'purchase-dashboard-load' })
+      return []
     }
     ;(async () => {
       const [prs, pos, grns, rfqs] = await Promise.all([
@@ -57,7 +60,7 @@ export function ProcurementDashboard() {
       ])
       if (!alive) return
       const cutoff = Date.now() - 30 * 864e5
-      const openPoStatuses = new Set(['Draft', 'Pending Approval', 'Approved'])
+      const openPoStatuses = new Set(['Draft', 'Pending', 'Pending Approval', 'Approved', 'Active', 'Issued', 'Open', 'Partially Received'])
       setCounts({
         pr: prs.filter((p: any) => p.status === 'Pending Approval').length,
         po: pos.filter((p: any) => p.status === 'Pending Approval').length,
@@ -190,10 +193,10 @@ export function ProcurementDashboard() {
         <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-lg bg-[#ff3d3d]/8 border border-[#ff3d3d]/25">
           <AlertTriangle size={14} className="text-[#ff3d3d] shrink-0" />
           <div className="text-[11px] text-[#e2e8f0]">
-            <span className="font-bold text-[#ff3d3d]">{counts.aging}</span> open {counts.aging === 1 ? 'PO is' : 'POs are'} older than 30 days — review delivery status in PO Register.
+            <span className="font-bold text-[#ff3d3d]">{counts.aging}</span> open {counts.aging === 1 ? 'PO is' : 'POs are'} older than 30 days — review them in Purchase Orders.
           </div>
           <button
-            onClick={() => setActiveModule('procurement-po-register')}
+            onClick={() => setActiveModule('fin-purchase-orders')}
             className="ml-auto text-[10px] font-semibold text-[#ff3d3d] hover:underline shrink-0"
           >
             Review →

@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { useTableControls } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import { remapDanglingBids } from '@/lib/rfq-bid-repair';
+import { useIsAdmin, useApprovedTaxCodes, ADMIN_ONLY } from './_po-admin';
 import {
   evaluateVendors, recommendVendor, lowestCompliantPrice, allocateAllToVendor, summariseAllocation,
   canAwardRfq, type VendorEvaluation, type Allocation,
@@ -80,8 +81,11 @@ export default function RfqComparisonMatrix() {
   const [poForm, setPoForm] = useState({
     siteId: '', jobCode: '', costCenter: '', department: '',
     projectManager: '', date: new Date().toISOString().split('T')[0],
-    paymentTerms: 'Net 30', vatPercent: 18, instructions: '', awardNote: '',
+    paymentTerms: 'Net 30', taxCodeId: '', instructions: '', awardNote: '',
   });
+
+  const isAdmin = useIsAdmin();
+  const taxCodes = useApprovedTaxCodes();
 
   const tc = useTableControls(rfqs, (r) => `${r.rfqNo} ${r.description} ${r.project}`);
 
@@ -94,6 +98,7 @@ export default function RfqComparisonMatrix() {
         fetch('/api/fin/sites').then(r => r.json()).catch(() => null),
         fetch('/api/fin/jobs').then(r => r.json()).catch(() => null),
       ]);
+      if (!rfqRes?.success || !vendRes?.success || !siteRes?.success || !jobRes?.success) toast.error(rfqRes?.error || 'Some comparison data failed to load');
       if (vendRes?.success) setVendorNames(Object.fromEntries((vendRes.data || []).map((v: { id: number; name: string }) => [v.id, v.name])));
       if (siteRes?.success) setSites((siteRes.data || []).map((s: { id: number; name: string }) => ({ id: s.id, name: s.name })));
       if (jobRes?.success) setJobs((jobRes.data || []).map((j: { id: number; jobCode: string; siteId: number }) => ({ id: j.id, jobCode: j.jobCode, siteId: j.siteId })));
@@ -105,7 +110,7 @@ export default function RfqComparisonMatrix() {
         setRfqs(mapped);
         setSelectedId(prev => prev ?? mapped[0]?.id ?? null);
       }
-    } catch { /* empty state — no sample data */ }
+    } catch { toast.error('Failed to load the quotation comparison'); }
     finally { setLoading(false); }
   };
 
@@ -118,7 +123,7 @@ export default function RfqComparisonMatrix() {
   const pos = selected?.purchaseOrders ?? [];
   const hasPo = pos.length > 0;
   const canAward = !!selected && canAwardRfq(selected.status, pos.length);
-  const taxPercent = Number(poForm.vatPercent) || 0;
+  const taxPercent = taxCodes.find(c => String(c.id) === poForm.taxCodeId)?.rate ?? 0;
 
   // The allocation management has chosen so far.
   const allocations: Allocation[] = useMemo(() => {
@@ -149,6 +154,7 @@ export default function RfqComparisonMatrix() {
 
   const openPoDialog = () => {
     if (!selected) return;
+    if (!isAdmin) { toast.error(ADMIN_ONLY); return; }
     if (!summary.byVendor.length) { toast.error(awardMode === 'single' ? 'Select a supplier first' : 'Choose a vendor for at least one line'); return; }
     setPoForm(f => ({ ...f, siteId: f.siteId || (sites[0]?.id ? String(sites[0].id) : ''), jobCode: f.jobCode || (siteJobs[0]?.jobCode || ''), instructions: f.instructions || `Against ${selected.rfqNo} — deliver to site. Site contact: ${poForm.projectManager || 'TBD'}` }));
     setPoOpen(true);
@@ -175,7 +181,7 @@ export default function RfqComparisonMatrix() {
           date: poForm.date,
           paymentTerms: poForm.paymentTerms,
           instructions: poForm.instructions,
-          taxPercent,
+          taxCodeId: poForm.taxCodeId ? Number(poForm.taxCodeId) : null,
           awardNote: poForm.awardNote,
         }),
       });
@@ -495,8 +501,12 @@ export default function RfqComparisonMatrix() {
                 </select>
               </div>
               <div>
-                <label className={lbl}>GST (%)</label>
-                <input type="number" min={0} max={100} value={poForm.vatPercent} onChange={e => setPoForm({ ...poForm, vatPercent: e.target.value === '' ? 0 : Number(e.target.value) })} className={inputCls} />
+                <label className={lbl}>GST tax code</label>
+                <select value={poForm.taxCodeId} onChange={e => setPoForm({ ...poForm, taxCodeId: e.target.value })} className={inputCls}>
+                  <option value="">No GST</option>
+                  {taxCodes.map(c => <option key={c.id} value={c.id}>{c.code} ({c.rate}%)</option>)}
+                </select>
+                {taxCodes.length === 0 && <div className="text-[10px] text-[#f5a623] mt-1">No approved tax codes yet — approve one in Finance to charge GST.</div>}
               </div>
             </div>
             <div>

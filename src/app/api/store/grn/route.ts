@@ -30,6 +30,34 @@ const resolveRejected = (l: any) => l.qtyRejected !== undefined && l.qtyRejected
   ? Number(l.qtyRejected) || 0
   : Math.max(0, (Number(l.qtyReceived) || 0) - acceptedForStock(l))
 
+const given = (v: unknown) => v !== undefined && v !== null && v !== ''
+
+/** First problem with the received lines, or null. */
+function checkLines(lines: unknown): string | null {
+  if (!Array.isArray(lines) || lines.length === 0) return 'Add at least one item line'
+  for (const [i, l] of (lines as any[]).entries()) {
+    const n = i + 1
+    if (!(Number(l?.itemId) > 0)) return `Line ${n}: select an item`
+    const received = Number(l.qtyReceived)
+    if (!Number.isFinite(received) || received < 0) return `Line ${n}: received quantity cannot be negative`
+    for (const [key, label] of [['qtyAccepted', 'accepted quantity'], ['qtyRejected', 'rejected quantity'], ['rate', 'rate']] as const) {
+      if (given(l[key]) && !(Number(l[key]) >= 0)) return `Line ${n}: ${label} cannot be negative`
+    }
+    if (given(l.qtyAccepted) && Number(l.qtyAccepted) > received) return `Line ${n}: accepted quantity is more than received`
+  }
+  if (!(lines as any[]).some(l => Number(l.qtyReceived) > 0)) return 'Enter a received quantity on at least one line'
+  return null
+}
+
+/** Move the PO lines' receivedQty by the accepted quantity of GRN lines (sign +1 adds, -1 reverses). */
+async function applyReceived(tx: any, lines: Array<{ poItemId: number | null; qtyAccepted: number }>, sign: 1 | -1) {
+  for (const l of lines) {
+    if (!l.poItemId || !l.qtyAccepted) continue
+    // updateMany: a PO line that no longer exists is simply skipped.
+    await tx.finPOItem.updateMany({ where: { id: l.poItemId }, data: { receivedQty: { increment: sign * l.qtyAccepted } } })
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
@@ -50,6 +78,8 @@ export async function POST(request: NextRequest) {
     const denied = await assertPermission(pdb, body.actor || '', 'INVENTORY_CREATE', { request, module: 'Inventory', siteCode: site?.siteCode ?? null })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to create GRNs' }, { status: 403 })
     const { lines, ...data } = body
+    const lineProblem = checkLines(lines)
+    if (lineProblem) return NextResponse.json({ success: false, error: lineProblem }, { status: 400 })
     if (!data.grnNo) {
       const year = new Date().getFullYear()
       data.grnNo = await nextPrefixedCode(pdb, 'finStoreGrn', 'grnNo', `GRN/${year}/`, 4)
@@ -116,21 +146,10 @@ export async function POST(request: NextRequest) {
         )
       }
 
+      // Keeps Purchase's 3-way match (PO line receivedQty) in step with the store.
+      await applyReceived(tx, created.lines, 1)
       return created
     })
-
-    // Reconcile against the PO line's receivedQty when a poItemId is given —
-    // keeps Purchase's own 3-way-match / receivedQty in sync with the store.
-    if (lines?.length) {
-      for (const l of lines) {
-        if (l.poItemId) {
-          await pdb.finPOItem.update({
-            where: { id: Number(l.poItemId) },
-            data: { receivedQty: { increment: acceptedForStock(l) } },
-          }).catch(() => {})
-        }
-      }
-    }
 
     return NextResponse.json({ success: true, data: record }, { status: 201 })
   } catch (error) {
@@ -145,13 +164,32 @@ export async function PUT(request: NextRequest) {
     const { id, lines, ...data } = body
     if (!id) return NextResponse.json({ success: false, error: 'id is required' }, { status: 400 })
     const pdb = getDbForRequest(request)
-    const site = data.siteId ? await pdb.finSite.findUnique({ where: { id: Number(data.siteId) } }) : null
+    const current = await pdb.finStoreGrn.findUnique({ where: { id: Number(id) }, include: { lines: true } })
+    if (!current) return NextResponse.json({ success: false, error: 'GRN not found' }, { status: 404 })
+    const site = await pdb.finSite.findUnique({ where: { id: Number(data.siteId ?? current.siteId) } })
     const denied = await assertPermission(pdb, body.actor || '', 'INVENTORY_EDIT', { request, module: 'Inventory', entityId: String(id), siteCode: site?.siteCode ?? null })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to edit GRNs' }, { status: 403 })
-    if (Array.isArray(lines)) {
-      await pdb.finStoreGrnLine.deleteMany({ where: { grnId: Number(id) } })
+    // A Posted GRN is already in stock: header details can be corrected, but not
+    // what was received. Posting itself happens only through /:id/post.
+    if (current.status === 'Posted') {
+      const moves = lines !== undefined
+        || (data.status !== undefined && data.status !== 'Posted')
+        || (data.siteId !== undefined && Number(data.siteId) !== current.siteId)
+        || (data.poId !== undefined && Number(data.poId || 0) !== (current.poId ?? 0))
+      if (moves) return NextResponse.json({ success: false, error: 'A posted GRN is already in stock — its lines, site, PO and status cannot be changed' }, { status: 409 })
+    } else if (data.status === 'Posted') {
+      return NextResponse.json({ success: false, error: 'Use Post to add this GRN to stock' }, { status: 409 })
     }
-    const record = await pdb.finStoreGrn.update({
+    if (lines !== undefined) {
+      const lineProblem = checkLines(lines)
+      if (lineProblem) return NextResponse.json({ success: false, error: lineProblem }, { status: 400 })
+    }
+    const record = await pdb.$transaction(async (tx) => {
+    if (Array.isArray(lines)) {
+      await applyReceived(tx, current.lines, -1)
+      await tx.finStoreGrnLine.deleteMany({ where: { grnId: Number(id) } })
+    }
+    const updated = await tx.finStoreGrn.update({
       where: { id: Number(id) },
       data: {
         ...(data.grnDate ? { grnDate: new Date(data.grnDate) } : {}),
@@ -193,6 +231,9 @@ export async function PUT(request: NextRequest) {
       },
       include: INCLUDE,
     })
+    if (Array.isArray(lines)) await applyReceived(tx, updated.lines, 1)
+    return updated
+    })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
     console.error('Error updating GRN:', error)
@@ -211,12 +252,14 @@ export async function DELETE(request: NextRequest) {
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to delete GRNs' }, { status: 403 })
     // Remove the stock-ledger lines this GRN posted so the Stock Register
     // stays consistent after a delete (entryNo is deterministic per line).
-    const grn = await pdb.finStoreGrn.findUnique({ where: { id: Number(id) }, select: { grnNo: true } })
-    if (grn) {
-      const prefix = `SL-${String(grn.grnNo).replace(/[^\w-]/g, '')}-L`
-      await pdb.finStockLedger.deleteMany({ where: { entryNo: { startsWith: prefix } } })
-    }
-    await pdb.finStoreGrn.delete({ where: { id: Number(id) } })
+    const grn = await pdb.finStoreGrn.findUnique({ where: { id: Number(id) }, include: { lines: true } })
+    if (!grn) return NextResponse.json({ success: false, error: 'GRN not found' }, { status: 404 })
+    const prefix = `SL-${String(grn.grnNo).replace(/[^\w-]/g, '')}-L`
+    await pdb.$transaction(async (tx) => {
+      await tx.finStockLedger.deleteMany({ where: { entryNo: { startsWith: prefix } } })
+      await applyReceived(tx, grn.lines, -1)
+      await tx.finStoreGrn.delete({ where: { id: grn.id } })
+    })
     return NextResponse.json({ success: true })
   } catch (error) {
     console.error('Error deleting GRN:', error)

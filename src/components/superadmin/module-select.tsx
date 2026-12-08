@@ -83,6 +83,13 @@ export const FULL_MODULE_TREE: {
     ],
   },
   {
+    key: 'petty-cash', label: 'Petty Cash',
+    subModules: [
+      { key: 'fin-petty-cash-ho', label: 'HO Petty Cash' },
+      { key: 'fin-petty-cash-site', label: 'Site Petty Cash' },
+    ],
+  },
+  {
     key: 'projects', label: 'Projects',
     subModules: [
       { key: 'project-list', label: 'All Projects' },
@@ -136,7 +143,6 @@ export const FULL_MODULE_TREE: {
       { key: 'my-payslips',   label: 'My Payslips' },
       { key: 'my-documents',  label: 'My Documents' },
       { key: 'my-shifts',     label: 'My Shifts' },
-      { key: 'my-cash-requests', label: 'My Cash Requests' },
     ],
   },
 ];

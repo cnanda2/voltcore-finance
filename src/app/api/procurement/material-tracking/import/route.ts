@@ -20,6 +20,9 @@ export async function POST(request: NextRequest) {
       const r = records[i]
       if (!r.poNo || !r.material) { skipped++; continue }
       try {
+        const badQty = ['qtyRequired', 'qtyStock', 'qtyInTransit'].find(k => r[k] !== undefined && r[k] !== '' && r[k] !== null && !(Number(r[k]) >= 0))
+        const badDate = ['scheduledDate', 'expectedDate'].find(k => r[k] && isNaN(new Date(r[k]).getTime()))
+        if (badQty || badDate) { errors++; errorRows.push({ row: i + 1, message: badQty ? `${badQty} must be a number of 0 or more` : `${badDate} is not a valid date` }); continue }
         const data = {
           poNo: r.poNo, vendor: r.vendor || '', project: r.project || '',
           site: r.site || null, material: r.material, category: r.category || '',

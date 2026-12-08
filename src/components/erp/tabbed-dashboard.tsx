@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import {
-  LogIn, Layers, ShoppingCart, Package, BadgePercent, Landmark, Wallet,
+  LogIn, Layers, ShoppingCart, Package, BadgePercent, Landmark,
   FolderKanban, ShieldCheck, PieChart,
 } from 'lucide-react';
 import { useERPStore, isModuleAllowed } from '@/store/erp-store';
@@ -94,21 +94,6 @@ const CATEGORIES: Category[] = [
       { key: 'tally-sync', label: 'Tally Sync' },
       { key: 'fin-profit-loss', label: 'Profit & Loss' },
       { key: 'financial-reports', label: 'Balance Sheet / Reports' },
-    ],
-  },
-  {
-    id: 'petty-cash', label: 'Petty Cash', icon: Wallet,
-    screens: [
-      // Same process order as the left nav.
-      { key: 'fin-petty-cash-custodian', label: 'Custodian Dashboard' },
-      { key: 'fin-fund-master', label: '1. Fund Master' },
-      { key: 'fin-petty-cash-fund-allocation', label: '2. Fund Allocation' },
-      { key: 'fin-cash-request', label: '3. Cash Requests' },
-      { key: 'fin-petty-cash', label: '4. Vouchers' },
-      { key: 'fin-petty-cash-approval-queue', label: '5. Approval Queue' },
-      { key: 'fin-petty-cash-replenishment', label: '6. Replenishment' },
-      { key: 'fin-petty-cash-ledger', label: '7. Ledger' },
-      { key: 'fin-petty-cash-reconciliation', label: '8. Reconciliation' },
     ],
   },
   {

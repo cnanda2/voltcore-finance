@@ -296,6 +296,9 @@ export async function PUT(request: NextRequest) {
       }
     }
 
+    if (!(await pdb.finVendor.findUnique({ where: { id }, select: { id: true } }))) {
+      return NextResponse.json({ success: false, error: 'Contractor not found' }, { status: 404 })
+    }
     const record = await pdb.finVendor.update({ where: { id }, data: updateData(body) })
     return NextResponse.json({ success: true, data: record })
   } catch (error) {
@@ -318,13 +321,17 @@ export async function DELETE(request: NextRequest) {
     // disappear from the registers that reference them — block the delete and
     // tell the user what is holding it.
     const holders: string[] = []
-    const [po, bid, sub, bill] = await Promise.all([
+    const [po, bid, sub, bill, order, invite] = await Promise.all([
       pdb.finPO.findFirst({ where: { vendor: vendor.name }, select: { poNo: true } }),
       pdb.finRFQBid.findFirst({ where: { vendorId: vendor.id }, select: { rfqId: true } }),
       pdb.finSubcontract.findFirst({ where: { vendor: vendor.name }, select: { subcontractNo: true } }),
       pdb.accountsPayable.findFirst({ where: { vendor: vendor.name }, select: { billNo: true } }),
+      pdb.finPurchaseOrder.findFirst({ where: { OR: [{ vendorId: String(vendor.id) }, { vendorName: vendor.name }] }, select: { poNo: true } }),
+      pdb.finRFQ.findFirst({ where: { vendorIds: { has: vendor.id } }, select: { rfqNo: true } }),
     ])
     if (po) holders.push(`Purchase Order ${po.poNo}`)
+    if (order && order.poNo !== po?.poNo) holders.push(`Purchase Order ${order.poNo}`)
+    if (invite) holders.push(`RFQ ${invite.rfqNo}`)
     if (bid) holders.push(`RFQ bid on RFQ #${bid.rfqId}`)
     if (sub) holders.push(`Contract ${sub.subcontractNo}`)
     if (bill) holders.push(`Purchase Bill ${bill.billNo}`)

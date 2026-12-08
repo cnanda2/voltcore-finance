@@ -14,6 +14,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useTableControls, SearchInput, PaginationBar, SortableTh } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import { useContractors } from './_contractor-master';
+import { useIsAdmin, useApprovedTaxCodes, ADMIN_ONLY } from './_po-admin';
 import ImportWizard, { type ImportField } from './_import-wizard';
 import { readJsonSafe } from '@/lib/safe-json';
 import { evaluateVendors, recommendVendor as pickRecommended, lowestCompliantPrice, allocateAllToVendor, summariseAllocation, OPEN_FOR_BIDS, canAwardRfq, MANUAL_TRANSITIONS, type Allocation } from '@/lib/rfq-evaluation';
@@ -115,7 +116,10 @@ export default function ProcurementRFQ() {
   const [poConfirmOpen, setPoConfirmOpen] = useState(false);
   const [poVendorId, setPoVendorId] = useState<number | null>(null);
   const [poJobCode, setPoJobCode] = useState('');
-  const [poTaxPercent, setPoTaxPercent] = useState(18);
+  const [poTaxCodeId, setPoTaxCodeId] = useState('');
+  const isAdmin = useIsAdmin();
+  const taxCodes = useApprovedTaxCodes();
+  const poTaxPercent = taxCodes.find(c => String(c.id) === poTaxCodeId)?.rate ?? 0;
   // Award decision belongs to management: best fit (one vendor) or line-wise
   // (a vendor per line → one PO per vendor). Nothing is pre-selected.
   const [poMode, setPoMode] = useState<'single' | 'line'>('single');
@@ -220,6 +224,8 @@ export default function ProcurementRFQ() {
     if (new Date(form.responseDeadline) < new Date(form.issueDate)) { toast.error('Response deadline cannot be before the issue date'); return; }
     if (formVendors.length === 0) { toast.error('Invite at least one vendor'); return; }
     if (!formLines.some(l => l.description.trim())) { toast.error('Add at least one line item'); return; }
+    const badQty = formLines.find(l => l.description.trim() && !(Number(l.qty) > 0));
+    if (badQty) { toast.error(`Quantity for "${badQty.description}" must be greater than zero`); return; }
     const { rfqNo: _rfqNo, descCategory: _descCategory, ...fields } = form;
     const body = { ...fields, vendorIds: formVendors, lineItems: formLines };
     try {
@@ -320,6 +326,7 @@ export default function ProcurementRFQ() {
 
   const handleCreatePO = () => {
     if (!detailRfq) return;
+    if (!isAdmin) { toast.error(ADMIN_ONLY); return; }
     const responded = evaluationsOf(detailRfq).filter(e => e.pricedLines > 0);
     if (!responded.length) { toast.error('No priced vendor responses to create a PO from'); return; }
     setPoMode('single');
@@ -344,7 +351,7 @@ export default function ProcurementRFQ() {
         freightByVendor: Object.fromEntries(poSummary.byVendor.map(g => [g.vendorId, g.freight])),
         siteId: Number(job.siteId),
         jobCode: job.jobCode,
-        taxPercent: poTaxPercent,
+        taxCodeId: poTaxCodeId ? Number(poTaxCodeId) : null,
         awardNote: poAwardNote,
       });
       if (!json.success) { toast.error(json.error || 'Failed to create PO'); return; }
@@ -594,7 +601,7 @@ export default function ProcurementRFQ() {
                           </select>
                         </div>
                       </td>
-                      <td className="py-1.5 px-3"><input type="number" value={it.qty} onChange={e => { const n = [...formLines]; n[idx] = {...n[idx], qty: Number(e.target.value)}; setFormLines(n); }} className="bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] w-[70px] focus:border-[#f5a623] focus:outline-none" /></td>
+                      <td className="py-1.5 px-3"><input type="number" min="0" step="any" value={it.qty} onChange={e => { const n = [...formLines]; n[idx] = {...n[idx], qty: Number(e.target.value)}; setFormLines(n); }} className="bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] w-[70px] focus:border-[#f5a623] focus:outline-none" /></td>
                        <td className="py-1.5 px-3"><select value={it.unit} onChange={e => { const n = [...formLines]; n[idx] = {...n[idx], unit: e.target.value}; setFormLines(n); }} className="bg-[#0a0d12] border border-[#252e3a] rounded px-2 py-1 text-[11px] text-[#e2e8f0] w-[60px] appearance-none focus:border-[#f5a623] focus:outline-none">{unitOptions.map(u => <option key={u} value={u}>{u}</option>)}</select></td>
                       <td className="py-1.5 px-3"><button onClick={() => { if (formLines.length > 1) setFormLines(p => p.filter((_, i) => i !== idx)); }} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d]"><XIcon size={11} /></button></td>
                     </tr>
@@ -940,9 +947,13 @@ export default function ProcurementRFQ() {
                 {jobs.length === 0 && <div className="text-[10px] text-[#ff3d3d] mt-1.5">No jobs configured — add one under Master Setup › Jobs before raising a PO.</div>}
               </div>
               <div className="bg-[#0a0d12] rounded-lg p-3 border border-[#1a2028]">
-                <div className="text-[10px] text-[#5a6878] font-semibold uppercase tracking-wider mb-1">GST %</div>
-                <input type="number" min={0} max={100} value={poTaxPercent} onChange={e => setPoTaxPercent(e.target.value === '' ? 0 : Number(e.target.value))}
-                  className="w-full bg-[#0d1117] border border-[#252e3a] rounded px-2 py-1.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none" />
+                <div className="text-[10px] text-[#5a6878] font-semibold uppercase tracking-wider mb-1">GST tax code</div>
+                <select value={poTaxCodeId} onChange={e => setPoTaxCodeId(e.target.value)}
+                  className="w-full bg-[#0d1117] border border-[#252e3a] rounded px-2 py-1.5 text-[12px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none">
+                  <option value="">No GST</option>
+                  {taxCodes.map(c => <option key={c.id} value={c.id}>{c.code} ({c.rate}%)</option>)}
+                </select>
+                {taxCodes.length === 0 && <div className="text-[10px] text-[#f5a623] mt-1">No approved tax codes yet — approve one in Finance to charge GST.</div>}
               </div>
             </div>
 

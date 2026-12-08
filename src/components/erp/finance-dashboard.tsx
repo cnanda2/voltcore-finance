@@ -4,7 +4,7 @@ import React, { useState, useEffect } from 'react';
 import {
   DollarSign, TrendingUp, AlertCircle, TrendingDown,
   ArrowUpRight, Package, Banknote,
-  Calendar, Users, FileText, PieChart as PieIcon, Plus, Loader2, ClipboardList, Wallet, Receipt, BarChart3, RefreshCw, PieChart, MapPin, Briefcase
+  Calendar, Users, FileText, PieChart as PieIcon, Plus, Loader2, ClipboardList, Receipt, BarChart3, RefreshCw, PieChart, MapPin, Briefcase
 } from 'lucide-react';
 import { useERPStore } from '@/store/erp-store';
 import { DonutChart, BarChart } from './finance-charts';
@@ -149,7 +149,6 @@ export default function FinancialHome() {
     { icon: Receipt, label: 'Site Invoices', value: fmtCr(k.totalSiteInvoiceValue), right: `${k.totalSiteInvoiceCount} invoices`, rightColor: '#a78bfa' },
     { icon: Package, label: 'Purchase Orders', value: fmtCr(k.totalPOValue), right: `${k.openPOCount} open`, rightColor: '#f5a623' },
     { icon: Banknote, label: 'Payment Advices', value: fmtCr(k.totalPaymentAdvices), right: `${data.moduleCounts.paymentAdvices} advices`, rightColor: '#00d4ff' },
-    { icon: Wallet, label: 'Petty Cash Balance', value: fmtCr(k.pettyCashBalance), right: `${fmtCr(k.pettyCashOut)} spent`, rightColor: '#ff3d3d' },
     { icon: DollarSign, label: 'Expense Claims', value: fmtCr(k.totalExpenseClaims), right: `${k.pendingExpenseClaims} pending`, rightColor: '#f5a623' },
     { icon: Users, label: 'Active Parties / Vendors', value: String(k.activeVendorCount), right: `${data.moduleCounts.parties} total`, rightColor: '#00d4ff' },
     { icon: ClipboardList, label: 'Credit Notes', value: fmtCr(k.totalCreditNotes ?? 0), right: `${k.openCreditNotes ?? 0} open`, rightColor: '#ff3d3d' },
@@ -160,7 +159,6 @@ export default function FinancialHome() {
     { label: 'Accounts Receivable', icon: DollarSign, badge: data.moduleCounts.accountsReceivable, module: 'accounts-receivable' },
     { label: 'Site Invoices', icon: Receipt, badge: data.moduleCounts.siteInvoices, module: 'fin-invoices' },
     { label: 'Payment Advices', icon: FileText, badge: data.moduleCounts.paymentAdvices, module: 'fin-payment-advices' },
-    { label: 'Petty Cash', icon: Wallet, badge: data.moduleCounts.pettyCash, module: 'fin-petty-cash' },
     { label: 'Bank & Cash', icon: Banknote, badge: data.moduleCounts.bankCash, module: 'bank-cash' },
     { label: 'Budget', icon: PieIcon, badge: data.moduleCounts.budget, module: 'budget' },
   ];

@@ -109,7 +109,6 @@ The **Finance** module (open it from the main sidebar) groups these areas:
 **🏦 Cash & Bank**
 - Bank & Cash — bank/cash accounts & transactions
 - Bank Reconciliation — match bank to books
-- Petty Cash — small cash entries & the three petty-cash reports
 
 **📦 Expenses & Assets**
 - Expense Claims — staff reimbursements
@@ -496,78 +495,6 @@ Reconciliation (BRS) matches transactions in your books against the **bank state
 **Why it matters**
 Catches missing payments, duplicate entries, bank charges, and timing differences.`,
     links: [{ label: "Bank Reconciliation", moduleId: "fin-bank-reconciliation" }],
-  },
-
-  // ── Petty Cash ─────────────────────────────────────────────────
-  {
-    id: "petty-cash",
-    title: "Petty Cash",
-    relatedModule: "fin-petty-cash",
-    keywords: [
-      "petty cash", "petty", "small cash", "reimburse", "voucher",
-      "office expenses", "cash expense", "petty cash book", "custodian",
-      "float", "daily cash report", "site summary", "settlement",
-    ],
-    summary: "Record petty cash vouchers, sync from PO/expenses, and review reports (vouchers, daily, by site, settlements).",
-    body: `### Petty Cash
-
-Track small day-to-day expenses paid in cash, wallet or UPI.
-
-**Creating a voucher (Request Petty Cash)**
-1. Open **Finance → Petty Cash** → **New Voucher** (button: **Request Petty Cash** in the form).
-2. Enter **What was this for?** (description, required) and **Amount (₹)** (required).
-3. Choose an **Expense Head** (category) if applicable.
-4. Select a **Job Code** (required). Site/cost context is set from the job (the form notes: “Site, cost center & approver auto-set from this job”).
-5. Add **Remarks** (optional) and upload a **Bill Photo** if needed.
-6. Save/submit via **Submit Request** (new) or **Save** (edit). Vouchers follow the approval workflow (Draft/Pending/Manager Approved/Approved/Rejected — see **Petty cash approval workflow**).
-
-**Linking to PO or Expense Claims**
-- Use **Sync PO** to create a voucher from a Purchase Order.
-- Use **Sync Expense** to create a voucher from an Expense Claim.
-- You can also set **Linked to PO/Expense** context from related screens where offered.
-
-**Four tabs (on Petty Cash screen)**
-| Tab | What it shows |
-|---|---|
-| **Vouchers** | Register with filters (type, category, payment mode, source, approval status), search, import/export, and row actions |
-| **Daily Cash Report** | Day-by-day opening, cash in, expense, closing (Approved vouchers drive the KPIs) |
-| **Summary by Site** | Cash given vs expense vs balance by site |
-| **Employee-wise Settlement** | Advance vs expense vs balance per person (from custodian/authorized fields) |
-
-**KPIs (Vouchers tab)** show **Balance (Approved)**, **Cash In**, **Cash Out**, **PO Payments**, **Expense Claims**, and **Pending Approval** (count and amount awaiting approval).`,
-    links: [{ label: "Petty Cash", moduleId: "fin-petty-cash" }],
-  },
-
-  // ── Petty Cash approval workflow ───────────────────────────────
-  {
-    id: "petty-cash-approval",
-    title: "Petty cash approval workflow",
-    relatedModule: "fin-petty-cash",
-    keywords: [
-      "petty cash approval", "approve voucher", "reject voucher", "submit voucher",
-      "approval", "approve", "reject", "pending approval", "draft voucher",
-      "approval history", "audit trail", "who approved", "rejection reason",
-      "manager approved",
-    ],
-    summary: "Approval flow for petty cash vouchers: Draft → Pending → (Manager Approved) → Approved or Rejected, with audit history.",
-    popular: true,
-    body: `### Petty cash approval workflow
-
-Vouchers have an **approval status** (shown in the Vouchers tab and on each record). Common statuses include **Draft**, **Pending**, **Manager Approved** (when used by your workflow), **Approved**, and **Rejected**.
-
-**Typical flow**
-- **Draft**: created but not sent for approval.
-- **Submit**: sends a Draft (or Rejected, after fixes) to **Pending** for approvers.
-- **Approve / Reject**: approvers act on Pending vouchers. Rejecting requires a **reason** so the requester can correct and resubmit.
-- **Approved** vouchers count toward the **Balance (Approved)**, **Cash In/Out** and related KPIs on the Vouchers tab.
-
-**In the UI**
-- Use the **Approval Status** filter to show Draft, Pending, Manager Approved, Approved, or Rejected.
-- Open the **approval history** (status badge / history view where available) to see who acted and when, with comments.
-
-**Finding what needs action**
-The **Pending Approval** card shows how many vouchers and the amount awaiting approval.`,
-    links: [{ label: "Petty Cash", moduleId: "fin-petty-cash" }],
   },
 
   // ── Payment Advices ────────────────────────────────────────────

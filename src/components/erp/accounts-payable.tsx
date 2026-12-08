@@ -97,7 +97,7 @@ const AP_IMPORT_FIELDS: ImportField[] = [
   { key: 'dueDate', label: 'Due Date', required: true, type: 'date' },
   { key: 'status', label: 'Status' },
 ];
-const AP_SAMPLE_ROW = { billNo: 'AP/2024-25/001', vendor: 'ABB India Ltd', vendorCode: 'ABB-001', invoiceRef: 'INV-ABB-001', billDate: '2025-01-20', description: 'HT panel supply', siteCode: 'SIT-001', jobCode: 'JOB-2026-001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma', amount: 3200000, tax: 0, totalAmount: 3200000, dueDate: '2025-02-20', status: 'Pending' };
+const AP_SAMPLE_ROW = { billNo: 'AP/2024-25/001', vendor: 'ABB India Ltd', vendorCode: 'ABB-001', invoiceRef: 'INV-ABB-001', billDate: '2025-01-20', description: 'HT panel supply', siteCode: 'SIT-001', jobCode: 'JOB-2026-001', costCenter: 'CC-SIT-001', department: 'Projects', projectManager: 'R. Sharma', amount: 3200000, tax: 0, totalAmount: 3200000, dueDate: '2025-02-20', status: 'Draft' };
 
 export default function AccountsPayable() {
   const [records, setRecords] = useState<APRecord[]>([]);
@@ -522,9 +522,13 @@ export default function AccountsPayable() {
   // ═══════════════════════════════════════════════════════
   // LIST VIEW with search, filter, paging
   // ═══════════════════════════════════════════════════════
-  const totalPending = statusFiltered.filter(r => r.status === 'Pending' || r.status === 'Partially Paid').reduce((s, r) => s + r.totalAmount, 0);
+  // Outstanding = submitted or approved but not fully paid. Overdue is worked out
+  // from the due date, since nothing stamps bills "Overdue" as days pass.
+  const unpaid = statusFiltered.filter(r => ['Pending', 'Approved', 'Partially Paid', 'Overdue'].includes(r.status));
+  const today = new Date().toISOString().split('T')[0];
+  const totalPending = unpaid.reduce((s, r) => s + r.totalAmount, 0);
   const totalPaid = statusFiltered.filter(r => r.status === 'Paid').reduce((s, r) => s + r.totalAmount, 0);
-  const totalOverdue = statusFiltered.filter(r => r.status === 'Overdue').reduce((s, r) => s + r.totalAmount, 0);
+  const totalOverdue = unpaid.filter(r => r.status === 'Overdue' || (r.dueDate && r.dueDate.split('T')[0] < today)).reduce((s, r) => s + r.totalAmount, 0);
   const statuses = [...new Set(records.map(r => r.status).filter(Boolean))];
 
   return (
@@ -545,7 +549,7 @@ export default function AccountsPayable() {
         hide={['costCenter']}
       />
       <div className="grid grid-cols-3 gap-3">
-        <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#ffab40]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Pending</div><div className="text-[20px] font-bold text-[#ffab40]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>&#8377;{(totalPending / 100000).toFixed(2)} L</div></div>
+        <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#ffab40]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Outstanding</div><div className="text-[20px] font-bold text-[#ffab40]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>&#8377;{(totalPending / 100000).toFixed(2)} L</div></div>
         <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00e676]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Paid</div><div className="text-[20px] font-bold text-[#00e676]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>&#8377;{(totalPaid / 100000).toFixed(2)} L</div></div>
         <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#ff3d3d]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Overdue</div><div className="text-[20px] font-bold text-[#ff3d3d]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>&#8377;{(totalOverdue / 100000).toFixed(2)} L</div></div>
       </div>

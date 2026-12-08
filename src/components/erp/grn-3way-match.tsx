@@ -40,6 +40,9 @@ const MATCH_COLUMNS: ExportColumn<MatchRow>[] = [
   { header: 'Item', accessor: 'item' },
   { header: 'Ordered', accessor: 'ordered' },
   { header: 'GRN Qty', accessor: 'grnQty' },
+  { header: 'PO Amount', accessor: 'poAmount' },
+  { header: 'GRN Amount', accessor: 'grnAmount' },
+  { header: 'Invoice Amount', accessor: 'invAmount' },
   { header: 'Variance', accessor: (r) => r.totalVariance },
   { header: 'Qty Match', accessor: (r) => r.qtyMatch },
   { header: 'Amount Match', accessor: (r) => r.amtMatch },
@@ -60,15 +63,28 @@ const STATUS_STYLES: Record<string, string> = {
   Rejected: 'bg-[#ff3d3d]/15 text-[#ff3d3d]',
 };
 
-function buildFromPOs(pos: PoRec[]): MatchRow[] {
+/** Taxable value billed per PO, from Purchase Bills linked to it. */
+function billedByPo(bills: Array<{ poId?: number | null; amount?: number; status?: string }>): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const b of bills) {
+    if (!b.poId || ['Draft', 'Rejected', 'Cancelled'].includes(b.status || '')) continue;
+    out.set(b.poId, (out.get(b.poId) ?? 0) + (Number(b.amount) || 0));
+  }
+  return out;
+}
+
+function buildFromPOs(pos: PoRec[], billed: Map<number, number>): MatchRow[] {
   const rows: MatchRow[] = [];
   for (const po of pos) {
+    // Bills are raised against the PO, not a line: share the billed value over lines by PO value.
+    const poValue = (po.items || []).reduce((s, it) => s + (it.quantity ?? 0) * (it.unitRate ?? 0), 0);
+    const poBilled = billed.get(po.id) ?? 0;
     for (const it of (po.items || [])) {
       const ordered = it.quantity ?? 0;
       const received = it.receivedQty ?? 0;
       const poAmount = ordered * (it.unitRate ?? 0);
       const grnAmount = received * (it.unitRate ?? 0);
-      const invAmount = poAmount;
+      const invAmount = poValue ? Math.round(poBilled * (poAmount / poValue) * 100) / 100 : 0;
       const qtyMatch: 'ok' | 'short' = received >= ordered ? 'ok' : 'short';
       const variance = invAmount - grnAmount;
       rows.push({
@@ -141,6 +157,16 @@ export default function Grn3WayMatch() {
   };
 
   useEffect(() => { fetchData(); }, []);
+  // "Record receipt" in the PO Register opens a new GRN for that PO here.
+  useEffect(() => {
+    const wanted = sessionStorage.getItem('grn-3way:new-for-po');
+    if (!wanted || loading) return;
+    sessionStorage.removeItem('grn-3way:new-for-po');
+    if (!pos.some(p => p.id === Number(wanted))) { toast.error('That PO has no lines to receive against'); return; }
+    setTab('receipt');
+    openNew();
+    onPickPO(wanted);
+  }, [pos, loading]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (grns.length && (selectedId == null || !grns.some(g => g.id === selectedId))) setSelectedId(grns[0].id); }, [grns, selectedId]);
 
   const selected = grns.find(g => g.id === selectedId) || null;
@@ -148,11 +174,16 @@ export default function Grn3WayMatch() {
   /* ── Match tab data ── */
   const [matchRows, setMatchRows] = useState<MatchRow[]>([]);
   const [matchFilter, setMatchFilter] = useState<'all' | 'issues'>('all');
+  // Reloaded whenever the GRN list changes, so a new receipt shows up in the match.
   useEffect(() => {
-    fetch('/api/fin/purchase-orders').then(r => r.json()).then(j => {
-      if (j.success) setMatchRows(buildFromPOs(j.data || []));
-    }).catch(() => {});
-  }, []);
+    Promise.all([
+      fetch('/api/fin/purchase-orders').then(r => r.json()),
+      fetch('/api/accounts-payable').then(r => r.json()),
+    ]).then(([po, ap]) => {
+      if (po.success && ap.success) setMatchRows(buildFromPOs(po.data || [], billedByPo(ap.data || [])));
+      else toast.error(po.error || ap.error || 'Failed to load the 3-way match');
+    }).catch(() => toast.error('Failed to load the 3-way match'));
+  }, [grns]);
   const tc = useTableControls(matchFilter === 'all' ? matchRows : matchRows.filter(r => r.qtyMatch === 'short' || r.amtMatch === 'var'), (r) => `${r.poNo} ${r.vendor} ${r.item}`);
 
   /* ── New / Edit GRN ── */

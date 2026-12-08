@@ -43,9 +43,15 @@ export async function POST(request: NextRequest) {
     if (data.responseDeadline < data.issueDate) return NextResponse.json({ success: false, error: 'Response deadline cannot be before the issue date' }, { status: 400 })
 
     data.vendorIds = Array.isArray(vendorIds) ? [...new Set(vendorIds.map(Number).filter(n => Number.isInteger(n) && n > 0))] : []
+    if (data.vendorIds.length) {
+      const found = await pdb.finVendor.count({ where: { id: { in: data.vendorIds } } })
+      if (found !== data.vendorIds.length) return NextResponse.json({ success: false, error: 'An invited vendor is not in the vendor master' }, { status: 400 })
+    }
     const lines = (Array.isArray(lineItems) ? lineItems : [])
       .filter((i: any) => String(i?.description ?? '').trim())
-      .map((i: any) => ({ description: String(i.description).trim(), qty: Number(i.qty) || 0, unit: i.unit || 'Nos' }))
+      .map((i: any) => ({ description: String(i.description).trim(), qty: Number(i.qty), unit: i.unit || 'Nos' }))
+    const badLine = lines.find(l => !Number.isFinite(l.qty) || l.qty <= 0)
+    if (badLine) return NextResponse.json({ success: false, error: `Quantity for "${badLine.description}" must be greater than zero` }, { status: 400 })
 
     // An RFQ created with vendors and lines is issued straight away (Sent);
     // anything less stays a Draft until it is completed.

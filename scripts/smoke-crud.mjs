@@ -26,7 +26,13 @@ function bad(name, detail = '') {
 async function api(method, path, body) {
   const res = await fetch(`${BASE}${path}`, {
     method,
-    headers: { 'content-type': 'application/json', 'x-actor-email': ACTOR },
+    headers: {
+      'content-type': 'application/json', 'x-actor-email': ACTOR,
+      // Purchase-order writes are Admin-only (checked from the login role cookie).
+      ...(path.startsWith('/api/fin/purchase-orders') ? { cookie: 'erp_user_role=admin' } : {}),
+      // Material tracking checks the login's module grants (cookies set at sign-in).
+      ...(path.startsWith('/api/procurement/material-tracking') ? { cookie: `erp_user_email=${ACTOR}; erp_allowed_modules=procurement-material-tracking` } : {}),
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   let json = null
@@ -74,6 +80,7 @@ async function crud(name, path, opts) {
 
 async function run() {
   console.log(`Driving ${BASE} as ${ACTOR}\n`)
+  const jeBefore = (await db.finJournalEntry.aggregate({ _max: { id: true } }))._max.id ?? 0
 
   // ── Full-authority actor so create/edit/delete gates all pass ──────────
   const director = await db.finRole.findFirst({ where: { code: 'DIRECTOR' } })
@@ -111,7 +118,7 @@ async function run() {
   // ── Finance: master data ───────────────────────────────────────────────
   await crud('sites', '/api/fin/sites', {
     model: 'finSite',
-    create: () => ({ name: `QA Site ${TAG}`, location: 'QA', state: 'QA', status: 'Active' }),
+    create: () => ({ name: `QA Site ${TAG}`, location: 'QA', state: 'QA', status: 'Active', customerId: site.customerId, startDate: '2026-01-01', endDate: '2026-12-31' }),
     update: (id) => ({ id, name: `QA Site ${TAG} (edited)` }),
   })
   await crud('jobs', '/api/fin/jobs', {
@@ -134,29 +141,34 @@ async function run() {
   })
 
   // ── Finance: transactions ──────────────────────────────────────────────
-  await crud('invoices', '/api/fin/invoices', {
-    model: 'finInvoice',
-    create: () => fined({
-      client: `QA Client ${TAG}`, invoiceDate: '2026-01-15', dueDate: '2026-04-15',
-      invoiceValue: 100000, gstValue: 18000, grandTotal: 118000, balanceAmount: 118000,
-      status: 'Unpaid', description: 'QA invoice', tdsDeduction: 0, afterTdsBalance: 118000,
-    }),
-    update: (id) => fined({ id, description: 'QA invoice (edited)' }),
-  })
+  // Sales: QA work order -> invoice -> credit note -> receipt. Posted invoices
+  // can't be deleted through the API (by design), so the ids made here are
+  // removed directly at the end, together with the GL entries they posted.
+  const made = { workOrder: null, invoice: null, creditNote: null, receipt: null, ar: null }
+  const customer = await db.finParty.findUnique({ where: { id: Number(site.customerId) } }).catch(() => null)
+  if (!customer) bad('sales: site has no customer')
+  else {
+    const wo = await api('POST', '/api/fin/work-orders', { customerId: customer.id, siteId: ctx.siteId, jobCode: ctx.jobCode, workOrderNo: `QA-WO-${TAG}`, description: 'QA work order', actor: ACTOR })
+    if (expectStatus('work-orders: POST create', wo, [200, 201])) made.workOrder = wo.json?.data?.id
+    const inv = made.workOrder && await api('POST', '/api/fin/invoices', fined({
+      workOrderId: made.workOrder, partyId: customer.id, client: customer.name, invoiceDate: '2026-01-15', dueDate: '2026-04-15',
+      invoiceValue: 100000, status: 'Unpaid', description: 'QA invoice', tdsDeduction: 0,
+    }))
+    if (inv && expectStatus('invoices: POST create', inv, [200, 201])) {
+      made.invoice = inv.json?.data?.id
+      expectStatus('invoices: PUT on a posted invoice is refused', await api('PUT', '/api/fin/invoices', fined({ id: made.invoice, description: 'QA invoice (edited)' })), 409)
+      const cn = await api('POST', '/api/fin/credit-notes', fined({ invoiceId: made.invoice, client: customer.name, amount: 5000, status: 'Open', date: new Date('2026-01-20').toISOString(), reason: 'QA' }))
+      if (expectStatus('credit-notes: POST create', cn, [200, 201])) made.creditNote = cn.json?.data?.id
+      const rcBank = await db.bankAccount.findFirst().catch(() => null)
+      const rc = await api('POST', '/api/fin/receipts', { partyId: customer.id, amount: 1500, mode: 'NEFT', bankAccountId: rcBank?.id, receiptDate: '2026-01-25', allocations: [{ invoiceId: made.invoice, amount: 1500 }], actor: ACTOR })
+      if (expectStatus('receipts: POST create', rc, [200, 201])) made.receipt = rc.json?.data?.id
+    }
+  }
 
-  const invList = await api('GET', '/api/fin/invoices')
-  const invoiceId = invList.json?.data?.[0]?.id
   const vRes = await api('GET', '/api/fin/vendors')
-  const vendor = vRes.json?.data?.[0]
+  const vendor = vRes.json?.data?.find((v) => String(v.status).toLowerCase() !== 'blacklisted')
   const vendorId = vendor?.vendorCode || (vendor?.id ? String(vendor.id) : 'QA-VENDOR')
-  if (!invoiceId) bad('credit-notes: need an existing invoice')
   if (!vendor) bad('purchase-orders: need an existing contractor')
-
-  await crud('credit-notes', '/api/fin/credit-notes', {
-    model: 'finCreditNote',
-    create: () => fined({ invoiceId, client: `QA Client ${TAG}`, amount: 5000, status: 'Open', date: new Date('2026-01-20').toISOString(), reason: 'QA' }),
-    update: (id) => fined({ id, invoiceId, amount: 6000 }),
-  })
 
   const poPrereq = await api('POST', '/api/fin/purchase-orders', fined({
     vendorId, vendorName: `QA Vendor ${TAG}`, totalAmount: 50000, date: new Date('2026-01-10').toISOString(), descriptionOfWork: 'QA PO',
@@ -177,50 +189,30 @@ async function run() {
   })
   await crud('accounts-payable', '/api/accounts-payable', {
     model: 'accountsPayable',
-    create: () => ({ vendor: `QA Vendor ${TAG}`, vendorCode: 'QA', invoiceRef: `QA-REF-${TAG}`, description: 'QA bill', amount: 10000, tax: 1800, totalAmount: 11800, dueDate: new Date('2026-03-15').toISOString(), status: 'Pending', siteId: ctx.siteId, poId: poId ?? null, jobCode: ctx.jobCode, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR }),
-    update: (id) => ({ id, vendor: `QA Vendor ${TAG}`, dueDate: new Date('2026-03-15').toISOString(), status: 'Approved', siteId: ctx.siteId, poId: poId ?? null, jobCode: ctx.jobCode, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR }),
+    create: () => ({ vendor: `QA Vendor ${TAG}`, vendorCode: 'QA', invoiceRef: `QA-REF-${TAG}`, description: 'QA bill', amount: 10000, tax: 0, totalAmount: 10000, billDate: new Date('2026-01-12').toISOString(), dueDate: new Date('2026-03-15').toISOString(), status: 'Draft', siteId: ctx.siteId, poId: poId ?? null, jobCode: ctx.jobCode, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR }),
+    update: (id) => ({ id, vendor: `QA Vendor ${TAG}`, amount: 10500, tax: 0, totalAmount: 10500, billDate: new Date('2026-01-12').toISOString(), dueDate: new Date('2026-03-15').toISOString(), siteId: ctx.siteId, poId: poId ?? null, jobCode: ctx.jobCode, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR }),
   })
-  await crud('accounts-receivable', '/api/accounts-receivable', {
-    model: 'accountsReceivable',
-    create: () => ({ client: `QA Client ${TAG}`, clientCode: 'QA', invoiceRef: `QA-REF-${TAG}`, description: 'QA receivable', amount: 20000, tax: 3600, totalAmount: 23600, dueDate: new Date('2026-03-20').toISOString(), status: 'Pending', receivedAmount: 0, tdsAmount: 0, siteId: ctx.siteId, jobCode: ctx.jobCode, poNo: `QA-PO-${TAG}`, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR }),
-    update: (id) => ({ id, client: `QA Client ${TAG}`, dueDate: new Date('2026-03-20').toISOString(), receivedAmount: 1000, siteId: ctx.siteId, jobCode: ctx.jobCode, poNo: `QA-PO-${TAG}`, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR }),
-  })
+  const arCreate = () => ({ client: `QA Client ${TAG}`, clientCode: 'QA', invoiceRef: `QA-REF-${TAG}`, description: 'QA receivable', amount: 20000, tax: 0, totalAmount: 20000, dueDate: new Date('2026-03-20').toISOString(), status: 'Pending', receivedAmount: 0, tdsAmount: 0, siteId: ctx.siteId, jobCode: ctx.jobCode, poNo: `QA-PO-${TAG}`, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager, actor: ACTOR })
+  const ar =await api('POST', '/api/accounts-receivable', arCreate())
+  if (expectStatus('accounts-receivable: POST create', ar, [200, 201])) {
+    made.ar = ar.json?.data?.id
+    expectStatus('accounts-receivable: PUT on a posted invoice is refused', await api('PUT', '/api/accounts-receivable', { ...arCreate(), id: made.ar, description: 'QA receivable (edited)' }), 409)
+    expectStatus('accounts-receivable: DELETE of a posted invoice is refused', await api('DELETE', `/api/accounts-receivable?id=${made.ar}`), 409)
+  }
 
   await crud('expense-claims', '/api/fin/expense-claims', {
     model: 'finExpenseClaim',
     create: () => ({ siteId: ctx.siteId, expenseType: 'Travel', submittedBy: 'QA', date: '2026-01-12', totalAmount: 2500, actor: ACTOR, items: [{ description: 'Taxi', amount: 2500 }] }),
     update: (id) => ({ id, siteId: ctx.siteId, expenseType: 'Travel', status: 'Submitted', totalAmount: 2600, actor: ACTOR }),
   })
-  await crud('po-register', '/api/fin/po-register', {
-    model: 'finPO',
-    create: () => ({ poNo: `QA-POREG-${TAG}`, vendor: `QA Vendor ${TAG}`, project: 'QA Project', totalValue: 40000 }),
-    update: (id) => ({ id, totalValue: 42000 }),
-  })
+  // PO Register now reads Purchase Orders; its old table (finPO) accepts no writes.
   await crud('ra-bills', '/api/fin/ra-bills', {
     model: 'finMootBill',
     create: () => ({ jobCode: ctx.jobCode, poTotal: 100000, workPercent: 10, withholding: 5 }),
     update: (id) => ({ id, jobCode: ctx.jobCode, poTotal: 100000, workPercent: 20, withholding: 5 }),
   })
 
-  // petty-cash has its own approve flow
-  const pc = await api('POST', '/api/fin/petty-cash', {
-    description: `QA petty ${TAG}`, amount: 500, category: 'Misc', siteId: ctx.siteId, jobCode: ctx.jobCode, actor: ACTOR,
-  })
-  if (expectStatus('petty-cash: POST create', pc, [200, 201])) {
-    const pcId = pc.json?.data?.id
-    const sub = await api('POST', '/api/fin/petty-cash/approve', { id: pcId, action: 'submit', actor: ACTOR })
-    expectStatus('petty-cash: approve submit', sub, 200)
-    const upd = await api('PUT', '/api/fin/petty-cash', { id: pcId, description: `QA petty ${TAG} (edited)`, amount: 550, siteId: ctx.siteId, jobCode: ctx.jobCode, actor: ACTOR })
-    expectStatus('petty-cash: PUT update', upd, 200)
-    const del = await api('DELETE', `/api/fin/petty-cash?id=${pcId}&actor=${ACTOR}`)
-    expectStatus('petty-cash: DELETE', del, [200, 204])
-  }
-
-  // receipts / payments / bank reconciliation
-  await crud('receipts', '/api/fin/receipts', {
-    model: 'finReceipt',
-    create: () => ({ partyName: `QA Client ${TAG}`, amount: 1500, mode: 'NEFT', jobCode: ctx.jobCode, siteCode: ctx.siteCode }),
-  })
+  // (The old /api/fin/petty-cash routes were removed; receipts are covered in the sales flow above.)
   const bank = await db.bankAccount.findFirst({ where: { balance: { gte: 500 } } }).catch(() => null)
   if (bank) {
     const pay = await api('POST', '/api/fin/payments', fined({
@@ -261,22 +253,17 @@ async function run() {
   await crud('requisitions', '/api/procurement/requisitions', {
     model: 'finPurchaseRequisition',
     create: () => ({ requester: 'QA', project: 'QA Project', date: '2026-01-10', items: [{ description: 'QA material', qty: 2, unit: 'Nos', estCost: 100, total: 200 }] }),
-    update: (id) => ({ id, requester: 'QA', project: 'QA Project', status: 'Submitted' }),
+    update: (id) => ({ id, requester: 'QA', project: 'QA Project (edited)' }),
   })
   await crud('rfqs', '/api/procurement/rfqs', {
     model: 'finRFQ',
     pathFor: (id) => `/api/procurement/rfqs/${id}`,
     create: () => ({
       description: `QA RFQ ${TAG}`, issueDate: '2026-01-10', responseDeadline: '2026-01-20',
-      project: 'QA Project', notes: 'QA', vendorIds: [1, 2],
+      project: 'QA Project', notes: 'QA', vendorIds: [Number(vendor?.id)],
       lineItems: [{ description: `QA line ${TAG}`, qty: 2, unit: 'Nos' }],
     }),
-    update: (id) => ({ id, description: `QA RFQ ${TAG} (edited)`, issueDate: '2026-01-11', responseDeadline: '2026-01-21', vendorIds: [1] }),
-  })
-  await crud('po-register (purchase)', '/api/procurement/po-register', {
-    model: 'finPO',
-    create: () => ({ poNo: `QA-PRPO-${TAG}`, vendor: `QA Vendor ${TAG}`, project: 'QA Project', jobCode: ctx.jobCode, totalValue: 30000 }),
-    update: (id) => ({ id, totalValue: 31000 }),
+    update: (id) => ({ id, description: `QA RFQ ${TAG} (edited)`, issueDate: '2026-01-11', responseDeadline: '2026-01-21', vendorIds: [Number(vendor?.id)] }),
   })
   await crud('material-tracking', '/api/procurement/material-tracking', {
     model: 'finMaterialTrackingItem',
@@ -320,7 +307,7 @@ async function run() {
   const acct = await db.finAccount.findFirst().catch(() => null)
   if (acct) {
     const je = await api('POST', '/api/journal-entries', {
-      siteId: ctx.siteId, jobCode: ctx.jobCode, date: new Date('2026-01-15').toISOString(), description: `QA JE ${TAG}`, actor: ACTOR,
+      siteId: ctx.siteId, jobCode: ctx.jobCode, poNo: 'NA', date: new Date('2026-01-15').toISOString(), description: `QA JE ${TAG}`, actor: ACTOR,
       lines: [
         { account: acct.accountCode, debit: 1000, credit: 0 },
         { account: acct.accountCode, debit: 0, credit: 1000 },
@@ -350,9 +337,10 @@ async function run() {
         siteCode: ctx.siteCode, jobCode: ctx.jobCode, poNo: `QA-PO-${TAG}`, costCenter: ctx.costCenter, department: ctx.department, projectManager: ctx.projectManager,
       })
       expectStatus('bank-cash: PUT transaction', upd, 200)
-      const rec = await api('POST', '/api/fin/bank-reconciliation', { transactionId: txId })
-      expectStatus('bank-reconciliation: reconcile', rec, 200)
-      const unrec = await api('DELETE', `/api/fin/bank-reconciliation?transactionId=${txId}`)
+      const rec = await api('POST', '/api/fin/bank-reconciliation', { bankAccountId: bankAcct.id, reconDate: '2026-01-31', transactionIds: [txId], actor: ACTOR })
+      expectStatus('bank-reconciliation: reconcile', rec, [200, 201])
+      const stmtId = rec.json?.data?.id
+      const unrec = await api('DELETE', stmtId ? `/api/fin/bank-reconciliation?statementId=${stmtId}` : `/api/fin/bank-reconciliation?transactionId=${txId}`)
       expectStatus('bank-reconciliation: unreconcile', unrec, [200, 204])
       const del = await api('DELETE', `/api/bank-cash?id=${txId}&type=transaction`)
       expectStatus('bank-cash: DELETE transaction', del, [200, 204])
@@ -363,15 +351,16 @@ async function run() {
 
   // �� Inventory (store) document numbering: create -> delete -> create must
   // not reuse a suffix (a count()+1 generator 500s on the second create).
+  const qaItemId = (await db.item.findFirst({ where: { isActive: true }, orderBy: { id: 'asc' }, select: { id: true } }))?.id
   const storeCases = [
     ['tools', '/api/store/tools', () => ({ siteId: ctx.siteId, name: `QA Tool ${TAG}`, actor: ACTOR }), (j) => j?.data?.toolCode],
     ['equipment', '/api/store/equipment', () => ({ siteId: ctx.siteId, name: `QA Equipment ${TAG}`, actor: ACTOR }), (j) => j?.data?.equipmentCode],
     ['store-scrap', '/api/store/scrap', () => ({ siteId: ctx.siteId, description: `QA scrap ${TAG}`, qty: 1, actor: ACTOR }), (j) => j?.data?.scrapNo],
     ['gate-pass', '/api/store/gate-pass', () => ({ siteId: ctx.siteId, itemDescription: `QA gate pass ${TAG}`, actor: ACTOR }), (j) => j?.data?.gatePassNo],
-    ['store-returns', '/api/store/returns', () => ({ siteId: ctx.siteId, remarks: `QA return ${TAG}`, actor: ACTOR }), (j) => j?.data?.returnNo],
+    ['store-returns', '/api/store/returns', () => ({ siteId: ctx.siteId, remarks: `QA return ${TAG}`, actor: ACTOR, lines: [{ itemId: qaItemId, qty: 1 }] }), (j) => j?.data?.returnNo],
     ['store-mrs', '/api/store/mrs', () => ({ siteId: ctx.siteId, remarks: `QA MRS ${TAG}`, actor: ACTOR }), (j) => j?.data?.mrsNo],
     ['physical-verification', '/api/store/physical-verification', () => ({ siteId: ctx.siteId, remarks: `QA PV ${TAG}`, actor: ACTOR }), (j) => j?.data?.verificationNo],
-    ['store-grn', '/api/store/grn', () => ({ siteId: ctx.siteId, remarks: `QA GRN ${TAG}`, actor: ACTOR }), (j) => j?.data?.grnNo],
+    ['store-grn', '/api/store/grn', () => ({ siteId: ctx.siteId, remarks: `QA GRN ${TAG}`, actor: ACTOR, lines: [{ itemId: qaItemId, qtyReceived: 1, qtyAccepted: 1, rate: 1 }] }), (j) => j?.data?.grnNo],
   ]
   for (const [name, path, payload, codeOf] of storeCases) {
     const first = await api('POST', path, payload())
@@ -391,6 +380,29 @@ async function run() {
   for (const c of cleanup) {
     try { await db[c.model].delete({ where: { id: c.id } }) } catch { /* already gone */ }
   }
+  const docs = await Promise.all([
+    made.invoice && db.finInvoice.findUnique({ where: { id: made.invoice }, select: { invoiceNo: true } }),
+    made.creditNote && db.finCreditNote.findUnique({ where: { id: made.creditNote } }),
+    made.receipt && db.finReceipt.findUnique({ where: { id: made.receipt } }),
+    made.ar && db.accountsReceivable.findUnique({ where: { id: made.ar }, select: { invoiceNo: true } }),
+  ])
+  const refs = [docs[0]?.invoiceNo, docs[1]?.creditNoteNo, docs[2]?.receiptNo, docs[3]?.invoiceNo].filter(Boolean)
+  try {
+    if (made.receipt) { await db.finReceiptAllocation?.deleteMany({ where: { receiptId: made.receipt } }); await db.finReceipt.delete({ where: { id: made.receipt } }) }
+    if (made.creditNote) await db.finCreditNote.delete({ where: { id: made.creditNote } })
+    if (made.invoice) await db.finInvoice.delete({ where: { id: made.invoice } })
+    if (made.workOrder) await db.finWorkOrder.delete({ where: { id: made.workOrder } })
+    if (made.ar) await db.accountsReceivable.delete({ where: { id: made.ar } })
+  } catch (e) { bad('cleanup: sales documents', e.message.split('\n').pop()) }
+  const posted = await db.finJournalEntry.findMany({ where: { id: { gt: jeBefore } }, select: { id: true, entryNo: true, reference: true, description: true } })
+  const ours = posted.filter((j) => refs.includes(j.reference) || String(j.description || '').includes(TAG))
+  if (ours.length) {
+    await db.finJournalLine.deleteMany({ where: { entryId: { in: ours.map((j) => j.id) } } })
+    await db.finJournalEntry.deleteMany({ where: { id: { in: ours.map((j) => j.id) } } })
+  }
+  const left = posted.filter((j) => !ours.includes(j))
+  if (left.length) bad('cleanup: ledger entries left by this run', left.map((j) => `${j.entryNo} ${j.description}`).join('; ').slice(0, 300))
+  else ok('cleanup: no ledger entries left behind', `${ours.length} removed`)
   try { await db.finUserRole.deleteMany({ where: { userEmail: ACTOR } }) } catch { /* noop */ }
   try { await db.finItemCategory.deleteMany({ where: { name: `QA Category ${TAG}` } }) } catch { /* noop */ }
 

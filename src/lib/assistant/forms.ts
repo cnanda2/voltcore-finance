@@ -273,65 +273,6 @@ const payment: FormDef = {
   },
   };
 
-// â”€â”€ Petty Cash â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-const pettyCash: FormDef = {
-  id: 'petty-cash',
-  title: 'Petty Cash Voucher',
-  moduleId: 'fin-petty-cash',
-  endpoint: '/api/fin/petty-cash',
-  triggers: ['create', 'record', 'enter', 'add', 'book', 'make'],
-  entityKeywords: ['petty cash', 'petty', 'voucher', 'cash expense', 'stationery', 'conveyance', 'courier'],
-  examples: [
-    'Record petty cash of 500 for courier at site NTPC Rihand',
-    'Create a petty cash voucher of 2000 for diesel, category Transport',
-    'Create a petty cash voucher of 300 via UPI for stationery at site NTPC Rihand',
-  ],
-  fields: [
-    { key: 'description', kind: 'text', label: 'Description', required: true, extractors: afterText('for', 'purpose', 'towards') },
-    { key: 'site', kind: 'site', label: 'Site', required: true, extractors: [/\bsite\s*:?\s*([a-z0-9 &/()-]+?)(?=\s+(?:for|of|dated|on|job|po\b|cost\s*cent|dept|department|pm\b|project manager|â‚¹|rs\.?)|$)/i] },
-    {
-      key: 'category', kind: 'select', label: 'Category', map: {
-        fuel: 'Travel', diesel: 'Travel', petrol: 'Travel', transport: 'Travel', conveyance: 'Travel',
-        maint: 'Maintenance', maintenance: 'Maintenance', repair: 'Maintenance', servicing: 'Maintenance',
-        local: 'Site Material', 'site material': 'Site Material', material: 'Site Material',
-        food: 'Food & Refreshment', refreshment: 'Food & Refreshment', lunch: 'Food & Refreshment',
-        stationary: 'Office Supplies', stationery: 'Office Supplies', 'office supplies': 'Office Supplies',
-        misc: 'Miscellaneous', general: 'Miscellaneous', other: 'Miscellaneous',
-      },
-    },
-    { key: 'date', kind: 'date', label: 'Date' },
-    { key: 'type', kind: 'select', label: 'Type', default: 'Debit' },
-    { key: 'paymentMode', kind: 'select', label: 'Payment mode', default: 'Cash' },
-    { key: 'party', kind: 'party', label: 'Party' },
-    ...costingFieldDefsPoId(),
-  ],
-  requiredKeys: ['siteId', 'jobCode', 'poId', 'costCenter', 'department', 'projectManager'],
-  build: async (ctx: BuildContext): Promise<BuildResult> => {
-    const v = ctx.values as any;
-    const amount = await amountFromText(ctx);
-    const description = v.description || 'Petty cash expense';
-    if (!amount) return { payload: {}, summary: '', reference: undefined };
-    const seq = await seqCount(ctx, 'finPettyCash');
-    const voucherNo = nextRef('PV', seq + 1);
-    const modeMatch = ctx.text.match(/\b(cash|wallet|upi)\b/i);
-    const paymentMode = modeMatch ? ({ cash: 'Cash', wallet: 'Wallet', upi: 'UPI' } as Record<string, string>)[modeMatch[1].toLowerCase()] ?? 'Cash' : v.paymentMode || 'Cash';
-    const payload: Record<string, unknown> = {
-      voucherNo,
-      date: new Date(parseDate(String(v.date ?? '')) ?? toISODate(new Date())),
-      description,
-      amount,
-      type: v.type || 'Debit',
-      category: v.category || null,
-      siteId: v.site ?? null,
-      partyId: v.partyId ?? null,
-      paymentMode,
-      remarks: null,
-      ...costingPayloadPoId(v),
-    };
-    return { payload, summary: `${voucherNo} â€” â‚¹${amount.toLocaleString('en-IN')} for ${description}`, reference: voucherNo };
-  },
-  };
-
 // â”€â”€ Expense Claim â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const expenseClaim: FormDef = {
   id: 'expense-claim',
@@ -677,7 +618,6 @@ export const FORMS: FormDef[] = [
   journalEntry,
   invoice,
   payment,
-  pettyCash,
   expenseClaim,
   purchaseOrder,
   purchaseRequisition,

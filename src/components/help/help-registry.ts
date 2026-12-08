@@ -18,7 +18,6 @@ import { SALES_HELP_ENTRIES } from './data/sales-help';
 import { PROJECTS_HELP_ENTRIES, ASSETS_HELP_ENTRIES } from './data/projects-assets-help';
 import {
   MASTER_SETUP_HELP_ENTRIES,
-  PETTY_CASH_HELP_ENTRIES,
   MIS_HELP_ENTRIES,
   LOGIN_ROLE_HELP_ENTRIES,
   SYSTEM_HELP_ENTRIES,
@@ -41,28 +40,6 @@ export interface HelpArea {
 const byId = (id: string) => FINANCE_HELP_ENTRIES.filter((e) => e.id === id);
 
 const AREA_DEFS: HelpArea[] = [
-  // Petty Cash is listed before Finance so `fin-petty-cash` resolves here.
-  {
-    id: 'petty-cash',
-    name: 'Petty Cash',
-    greeting:
-      "Hi! I'm your **Petty Cash** helper. Ask how anything works — or tell me to create a voucher, e.g. *\"create petty cash of 500 for courier at site TPP Adani Godda job JOB-2026-001 po PO-2026-001 cost center CC-SIT-001 department Projects pm R. Sharma\"*.",
-    placeholder: 'Ask, or create - e.g. "create petty cash of 500 for courier"',
-    entries: [...PETTY_CASH_HELP_ENTRIES, ...byId('petty-cash'), ...byId('petty-cash-approval')],
-    assistant: true,
-    moduleIds: [
-      'petty-cash',
-      'fin-petty-cash-custodian',
-      'fin-petty-cash',
-      'fin-petty-cash-approval-queue',
-      'fin-petty-cash-replenishment',
-      'fin-fund-master',
-      'fin-petty-cash-fund-allocation',
-      'fin-petty-cash-ledger',
-      'fin-petty-cash-reconciliation',
-      'fin-cash-request',
-    ],
-  },
   {
     id: 'finance',
     name: 'Finance',

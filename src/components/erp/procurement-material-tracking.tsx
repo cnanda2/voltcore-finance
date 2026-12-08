@@ -62,14 +62,12 @@ const MATERIAL_IMPORT_FIELDS: ImportField[] = [
 ];
 const MATERIAL_SAMPLE_ROW = { poNo: 'PO-001', material: 'Circuit Breaker', category: 'Electrical', vendor: 'Siemens', project: 'Godda Unit 5', site: 'TPP Adani Godda', unit: 'Nos', qtyRequired: 10, qtyStock: 2, qtyInTransit: 8, scheduledDate: '2026-02-15', expectedDate: '2026-02-20', status: 'In Transit' };
 
-const PROJECTS = ['BALCO', 'NTPC', 'Hindalco', 'Coal India', 'JSW'];
 const CATEGORIES = ['Structural Steel', 'Cement', 'HV Cables', 'Transformers', 'Pipes', 'Valves', 'Motors', 'Switchgear', 'Control Panels', 'Cable Trays', 'Conduits', 'Earthing Materials'];
 const UNITS: Record<string, string> = {
   'Structural Steel': 'MT', 'Cement': 'bags', 'HV Cables': 'm', 'Transformers': 'units',
   'Pipes': 'm', 'Valves': 'pcs', 'Motors': 'units', 'Switchgear': 'sets',
   'Control Panels': 'pcs', 'Cable Trays': 'm', 'Conduits': 'm', 'Earthing Materials': 'sets',
 };
-const SITES = ['Main Plant', 'Switchyard', 'Coal Handling', 'Cooling Towers', 'Workshop', 'Turbine Building', 'Boiler Area', 'Raw Water Intake'];
 
 const DAY = 86400000;
 
@@ -83,6 +81,15 @@ function computeStatus(scheduledDate: string, expectedDate: string, qtyStock: nu
   const sched = new Date(scheduledDate);
   if (sched > now) return { status: 'Upcoming', daysOverdue: 0 };
   return { status: 'On-Time', daysOverdue: 0 };
+}
+
+const dateOnly = (d?: string | null) => (d ? String(d).split('T')[0] : '');
+
+/** Plain dates, and a status worked out against today rather than the day it was saved. */
+function fromApi(r: any): MaterialItem {
+  const scheduledDate = dateOnly(r.scheduledDate);
+  const expectedDate = dateOnly(r.expectedDate);
+  return { ...r, scheduledDate, expectedDate, ...computeStatus(scheduledDate, expectedDate || scheduledDate, r.qtyStock, r.qtyRequired) };
 }
 
 interface FormState {
@@ -102,8 +109,6 @@ interface POOption {
   items?: { description: string; unitOfMeasure: string; quantity: number }[];
 }
 
-const dateOnly = (d?: string | null) => (d ? String(d).split('T')[0] : '');
-
 // Best-effort category guess from a PO line description, since PO items carry
 // no category. Falls back to the form's current category when nothing matches.
 function guessCategory(text: string): string {
@@ -121,7 +126,7 @@ function guessCategory(text: string): string {
 }
 
 const EMPTY_FORM: FormState = {
-  poNo: '', vendor: '', project: PROJECTS[0], site: SITES[0], material: '',
+  poNo: '', vendor: '', project: '', site: '', material: '',
   category: CATEGORIES[0], unit: UNITS[CATEGORIES[0]], qtyRequired: 0, qtyStock: 0,
   qtyInTransit: 0, scheduledDate: '', expectedDate: '',
 };
@@ -146,6 +151,7 @@ export default function ProcurementMaterialTracking() {
   const setActiveModule = useERPStore(s => s.setActiveModule);
   const { optionsWith } = useContractors();
   const [poList, setPoList] = useState<POOption[]>([]);
+  const [siteNames, setSiteNames] = useState<string[]>([]);
   const vendorOptions = useMemo(
     () => optionsWith([...records.map(r => r.vendor), ...poList.map(p => p.vendorName)]),
     [optionsWith, records, poList],
@@ -156,27 +162,26 @@ export default function ProcurementMaterialTracking() {
   useEffect(() => {
     fetch('/api/fin/purchase-orders')
       .then(res => res.json())
-      .then(data => { if (data.success && Array.isArray(data.data)) setPoList(data.data); })
-      .catch(() => {});
+      .then(data => { if (data.success && Array.isArray(data.data)) setPoList(data.data); else toast.error(data.error || 'Failed to load purchase orders'); })
+      .catch(() => toast.error('Failed to load purchase orders'));
+    fetch('/api/fin/sites')
+      .then(res => res.json())
+      .then(data => { if (data.success && Array.isArray(data.data)) setSiteNames(data.data.map((x: { name: string }) => x.name)); else toast.error(data.error || 'Failed to load sites'); })
+      .catch(() => toast.error('Failed to load sites'));
   }, []);
 
-  // Keep project/site dropdowns able to display values auto-filled from a PO
-  // (their customer / site name may not be in the built-in sample lists).
-  const projectOptions = useMemo(() => {
-    const set = new Set(PROJECTS);
-    for (const po of poList) {
-      const customer = po.site?.customer?.name;
-      if (customer) set.add(customer);
-      if (po.site?.name) set.add(po.site.name);
-    }
-    return [...set];
-  }, [poList]);
-
-  const siteOptions = useMemo(() => {
-    const set = new Set(SITES);
-    for (const po of poList) if (po.site?.name) set.add(po.site.name);
-    return [...set];
-  }, [poList]);
+  // Project and site choices come from the masters, the purchase orders and the saved entries.
+  const unique = (values: (string | null | undefined)[]) => [...new Set(values.filter(Boolean) as string[])].sort();
+  const projectOptions = useMemo(
+    () => unique([...poList.flatMap(p => [p.site?.customer?.name, p.site?.name]), ...siteNames, ...records.map(r => r.project), form.project]),
+    [poList, siteNames, records, form.project],
+  );
+  const siteOptions = useMemo(
+    () => unique([...siteNames, ...poList.map(p => p.site?.name), ...records.map(r => r.site), form.site]),
+    [poList, siteNames, records, form.site],
+  );
+  const projectFilterOptions = useMemo(() => unique(records.map(r => r.project)), [records]);
+  const siteFilterOptions = useMemo(() => unique(records.map(r => r.site)), [records]);
 
   const applyPO = (poNo: string) => {
     const po = poList.find(p => p.poNo === poNo);
@@ -199,13 +204,13 @@ export default function ProcurementMaterialTracking() {
   };
 
   // Real data only: an empty table stays empty, a failure shows the error.
-  const loadRecords = () => {
-    setLoading(true);
+  const loadRecords = (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     fetch('/api/procurement/material-tracking')
       .then(res => res.json())
       .then(data => {
-        if (data.success) setRecords(data.data || []);
+        if (data.success) setRecords((data.data || []).map(fromApi));
         else { setError(data.error || 'Failed to load material tracking data'); toast.error(data.error || 'Failed to load material tracking data'); }
       })
       .catch(err => { setError(err.message); toast.error('Failed to load material tracking data'); })
@@ -237,7 +242,7 @@ export default function ProcurementMaterialTracking() {
 
   const handleFormSubmit = async () => {
     if (!form.poNo || !form.vendor || !form.material) { toast.error('PO#, Vendor, and Material are required'); return; }
-    const { status, daysOverdue } = computeStatus(form.scheduledDate, form.expectedDate, form.qtyStock, form.qtyRequired);
+    const { status, daysOverdue } = computeStatus(form.scheduledDate, form.expectedDate || form.scheduledDate, form.qtyStock, form.qtyRequired);
     try {
       if (editTarget) {
         const res = await fetch('/api/procurement/material-tracking', {
@@ -247,7 +252,7 @@ export default function ProcurementMaterialTracking() {
         });
         const data = await res.json();
         if (data.success) {
-          setRecords(prev => prev.map(r => r.id === editTarget.id ? data.data : r));
+          setRecords(prev => prev.map(r => r.id === editTarget.id ? fromApi(data.data) : r));
           toast.success(`Material entry ${form.poNo} updated`);
         } else {
           toast.error(data.error || 'Failed to update');
@@ -261,7 +266,7 @@ export default function ProcurementMaterialTracking() {
         });
         const data = await res.json();
         if (data.success) {
-          setRecords(prev => [...prev, data.data]);
+          setRecords(prev => [...prev, fromApi(data.data)]);
           toast.success(`Material entry ${form.poNo} created`);
         } else {
           toast.error(data.error || 'Failed to create');
@@ -308,7 +313,8 @@ export default function ProcurementMaterialTracking() {
   const totalStockQty = records.reduce((s, r) => s + r.qtyStock, 0);
   const totalRequiredQty = records.reduce((s, r) => s + r.qtyRequired, 0);
   const totalInTransit = records.reduce((s, r) => s + r.qtyInTransit, 0);
-  const poCount = records.length;
+  const poCount = new Set(records.map(r => r.poNo)).size;
+  const overduePoCount = new Set(overdueItems.map(r => r.poNo)).size;
   const stockItems = records.length;
 
   const byProject = useMemo(() => {
@@ -344,7 +350,7 @@ export default function ProcurementMaterialTracking() {
           <AlertTriangle size={24} className="text-[#ff3d3d] mb-2" />
           <span className="text-[14px] font-semibold text-[#ff3d3d]" style={{ fontFamily: "'Barlow Condensed', sans-serif" }}>Failed to load data</span>
           <p className="text-[11px] text-[#8899aa] mt-1 mb-4">{error}</p>
-          <button onClick={loadRecords} className="px-3 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-semibold hover:bg-[#e8991a]">Retry</button>
+          <button onClick={() => loadRecords()} className="px-3 py-1.5 rounded-lg bg-[#f5a623] text-[#0a0d12] text-[11px] font-semibold hover:bg-[#e8991a]">Retry</button>
         </div>
       </div>
     );
@@ -360,7 +366,7 @@ export default function ProcurementMaterialTracking() {
         commitEndpoint="/api/procurement/material-tracking/import"
         sampleRow={MATERIAL_SAMPLE_ROW}
         onClose={() => setImportOpen(false)}
-        onImported={() => window.location.reload()}
+        onImported={() => loadRecords(true)}
       />
     );
   }
@@ -388,8 +394,8 @@ export default function ProcurementMaterialTracking() {
           <>
             <div className="px-3 py-2 border-b border-[#252e3a] flex flex-wrap items-center gap-2">
               <div className="relative flex-1 min-w-[160px] max-w-[240px]"><Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#5a6878]" /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search material, PO, vendor..." className="w-full bg-[#0f1318] border border-[#252e3a] rounded-lg pl-8 pr-3 py-1.5 text-[11px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" /></div>
-              <select value={projectFilter} onChange={e => setProjectFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none"><option value="All">All Projects</option>{PROJECTS.map(p => <option key={p} value={p}>{p}</option>)}</select>
-              <select value={siteFilter} onChange={e => setSiteFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none"><option value="All">All Sites</option>{SITES.map(s => <option key={s} value={s}>{s}</option>)}</select>
+              <select value={projectFilter} onChange={e => setProjectFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none"><option value="All">All Projects</option>{projectFilterOptions.map(p => <option key={p} value={p}>{p}</option>)}</select>
+              <select value={siteFilter} onChange={e => setSiteFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none"><option value="All">All Sites</option>{siteFilterOptions.map(s => <option key={s} value={s}>{s}</option>)}</select>
               <select value={statusFilter} onChange={e => setStatusFilter(e.target.value)} className="bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none"><option value="All">All Status</option><option value="Overdue">Overdue</option><option value="On-Time">On-Time</option><option value="Upcoming">Upcoming</option></select>
             </div>
             <div className="overflow-x-auto">
@@ -431,7 +437,7 @@ export default function ProcurementMaterialTracking() {
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00d4ff]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Total POs Monitored</div><div className="text-[20px] font-bold text-[#00d4ff]" style={{ fontFamily: "'Barlow Condensed',sans-serif" }}>{poCount}</div></div>
               <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#00e676]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">On-Time Deliveries</div><div className="text-[20px] font-bold text-[#00e676]" style={{ fontFamily: "'Barlow Condensed',sans-serif" }}>{onTimePercent}%</div></div>
-              <div className="vc-stat-card relative overflow-hidden cursor-pointer" onClick={() => document.getElementById('overdue-section')?.scrollIntoView({ behavior: 'smooth' })}><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#ff3d3d]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Overdue POs</div><div className="text-[20px] font-bold text-[#ff3d3d]" style={{ fontFamily: "'Barlow Condensed',sans-serif" }}>{overdueItems.length}</div></div>
+              <div className="vc-stat-card relative overflow-hidden cursor-pointer" onClick={() => document.getElementById('overdue-section')?.scrollIntoView({ behavior: 'smooth' })}><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#ff3d3d]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Overdue POs</div><div className="text-[20px] font-bold text-[#ff3d3d]" style={{ fontFamily: "'Barlow Condensed',sans-serif" }}>{overduePoCount}</div></div>
               <div className="vc-stat-card relative overflow-hidden"><div className="absolute top-0 left-0 right-0 h-[3px] bg-[#a78bfa]" /><div className="text-[10px] uppercase tracking-[1.5px] text-[#5a6878] font-semibold mb-1">Site Stock Items</div><div className="text-[20px] font-bold text-[#a78bfa]" style={{ fontFamily: "'Barlow Condensed',sans-serif" }}>{stockItems}</div></div>
             </div>
 
@@ -466,13 +472,13 @@ export default function ProcurementMaterialTracking() {
                   {(() => {
                     const today = new Date();
                     const minDate = new Date(Math.min(...records.map(r => new Date(r.scheduledDate).getTime())));
-                    const maxDate = new Date(Math.max(...records.map(r => new Date(r.expectedDate).getTime())));
+                    const maxDate = new Date(Math.max(...records.map(r => new Date(r.expectedDate || r.scheduledDate).getTime())));
                     const totalDays = Math.max((maxDate.getTime() - minDate.getTime()) / DAY, 30);
                     const offsetDays = (d: string) => Math.max(((new Date(d).getTime() - minDate.getTime()) / DAY) / totalDays * 100, 0);
                     const durationDays = (s: string, e: string) => Math.max(((new Date(e).getTime() - new Date(s).getTime()) / DAY) / totalDays * 100, 2);
                     return records.sort((a, b) => new Date(a.scheduledDate).getTime() - new Date(b.scheduledDate).getTime()).slice(0, 15).map(r => {
                       const left = offsetDays(r.scheduledDate);
-                      const width = durationDays(r.scheduledDate, r.expectedDate);
+                      const width = durationDays(r.scheduledDate, r.expectedDate || r.scheduledDate);
                       const barColor = r.status === 'Overdue' ? '#ff3d3d' : r.status === 'Upcoming' ? '#00d4ff' : '#00e676';
                       return (
                         <div key={r.id} className="flex items-center gap-2 text-[10px]">
@@ -500,7 +506,7 @@ export default function ProcurementMaterialTracking() {
                   </tr></thead>
                   <tbody className="divide-y divide-[#1a2028]">
                     {byProject.map(p => {
-                      const shortfall = p.totalReq > 0 ? Math.round(((p.totalReq - p.totalStock) / p.totalReq) * 100) : 0;
+                      const shortfall = p.totalReq > 0 ? Math.max(0, Math.round(((p.totalReq - p.totalStock) / p.totalReq) * 100)) : 0;
                       return (
                         <tr key={p.project} className="hover:bg-[#141920]">
                           <td className="py-2 px-3 text-[#e2e8f0] font-medium">{p.project}</td>
@@ -559,12 +565,14 @@ export default function ProcurementMaterialTracking() {
             <div>
               <label className="block text-[11px] font-semibold text-[#8899aa] mb-1">Project</label>
               <select value={form.project} onChange={e => setForm({...form, project: e.target.value})} className="vc-input">
+                <option value="">Select project…</option>
                 {projectOptions.map(p => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-[#8899aa] mb-1">Site</label>
               <select value={form.site} onChange={e => setForm({...form, site: e.target.value})} className="vc-input">
+                <option value="">Select site…</option>
                 {siteOptions.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
@@ -575,6 +583,7 @@ export default function ProcurementMaterialTracking() {
             <div>
               <label className="block text-[11px] font-semibold text-[#8899aa] mb-1">Category</label>
               <select value={form.category} onChange={e => setForm({...form, category: e.target.value, unit: UNITS[e.target.value] || ''})} className="vc-input">
+                {form.category && !CATEGORIES.includes(form.category) && <option value={form.category}>{form.category}</option>}
                 {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>

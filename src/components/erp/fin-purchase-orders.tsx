@@ -11,25 +11,16 @@ import { FormField, SearchableSelect, DatalistField, useFormValidation, required
 import { Checkbox } from '@/components/ui/checkbox';
 import { useCompanyProfile } from '@/hooks/use-company-profile';
 import { useContractors } from './_contractor-master';
+import { useIsAdmin } from './_po-admin';
+import { poBreakdown, type MatchLine } from '@/lib/po-match';
 
 interface PO {
   id: number; poNo: string; vendorName: string; siteId: number; jobCode: string | null; date: string; totalAmount: number; status: string; site?: { name: string }; descriptionOfWork: string | null;
-  vendorAddress?: string | null; billTo?: string | null; termsConditions?: string | null; subtotal?: number | null; taxAmount?: number | null;
+  vendorAddress?: string | null; billTo?: string | null; termsConditions?: string | null; subtotal?: number | null; taxAmount?: number | null; items?: MatchLine[];
 }
 interface Site { id: number; name: string; }
 interface FormData { poNo: string; vendorId: string; vendorName: string; siteId: number; jobCode: string; date: string; descriptionOfWork: string; totalAmount: number; status: string }
 const EMPTY: FormData = { poNo: '', vendorId: '', vendorName: '', siteId: 0, jobCode: '', date: '', descriptionOfWork: '', totalAmount: 0, status: 'Draft' };
-
-function generateMockPOs(): PO[] {
-  return [
-    { id: 1, poNo: 'PO/2024-25/001', vendorName: 'Bharat Heavy Electricals Ltd', siteId: 1, jobCode: null, date: '2024-11-15T00:00:00', totalAmount: 18500000, status: 'Approved', site: { name: 'NTPC Rihand Dam Project' }, descriptionOfWork: 'Turbine maintenance and overhaul', },
-    { id: 2, poNo: 'PO/2024-25/002', vendorName: 'Tata Projects Ltd', siteId: 2, jobCode: null, date: '2024-12-01T00:00:00', totalAmount: 32000000, status: 'Approved', site: { name: 'BALCO Aluminium Smelter' }, descriptionOfWork: 'Expansion of potline capacity', },
-    { id: 3, poNo: 'PO/2024-25/003', vendorName: 'Larsen & Toubro Ltd', siteId: 3, jobCode: null, date: '2025-01-10T00:00:00', totalAmount: 45000000, status: 'Draft', site: { name: 'Coal India Eastern Coalfield' }, descriptionOfWork: 'Coal handling plant upgradation', },
-    { id: 4, poNo: 'PO/2024-25/004', vendorName: 'Adani Defence Systems', siteId: 4, jobCode: null, date: '2025-02-20T00:00:00', totalAmount: 12500000, status: 'Approved', site: { name: 'Vedanta Jharsuguda Smelter' }, descriptionOfWork: 'Security infrastructure setup', },
-    { id: 5, poNo: 'PO/2024-25/005', vendorName: 'Reliance Infrastructure', siteId: 5, jobCode: null, date: '2025-03-05T00:00:00', totalAmount: 8750000, status: 'Pending', site: { name: 'Hindalco Mahan Aluminium' }, descriptionOfWork: 'Electrical substation commissioning', },
-    { id: 6, poNo: 'PO/2024-25/006', vendorName: 'UltraTech Cement Ltd', siteId: 6, jobCode: null, date: '2025-04-12T00:00:00', totalAmount: 22000000, status: 'Approved', site: { name: 'Tata Steel Bhamapah Project' }, descriptionOfWork: 'Cement plant civil works', },
-  ];
-}
 
 const PO_COLUMNS: ExportColumn<PO>[] = [
   { header: 'PO No', accessor: 'poNo' },
@@ -57,6 +48,10 @@ const PO_SAMPLE_ROW = { poNo: 'PO-2026-001', vendorName: 'Siemens India Ltd', si
 
 function numToWords(n: number): string {
   if (n === 0) return 'Zero';
+  if (n >= 1e9) {
+    const rest = Math.round(n) % 1e7;
+    return `${numToWords(Math.floor(Math.round(n) / 1e7)).replace(/ Only$/, '')} Crore ${rest ? numToWords(rest) : 'Only'}`;
+  }
   const a = ['','One ','Two ','Three ','Four ','Five ','Six ','Seven ','Eight ','Nine ','Ten ','Eleven ','Twelve ','Thirteen ','Fourteen ','Fifteen ','Sixteen ','Seventeen ','Eighteen ','Nineteen '];
   const b = ['','','Twenty ','Thirty ','Forty ','Fifty ','Sixty ','Seventy ','Eighty ','Ninety '];
   const units = ['','Thousand ','Lakh ','Crore '];
@@ -82,6 +77,7 @@ function numToWords(n: number): string {
 
 export default function FinPurchaseOrders() {
   const companyProfile = useCompanyProfile();
+  const isAdmin = useIsAdmin();
   const [records, setRecords] = useState<PO[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [loading, setLoading] = useState(true);
@@ -116,15 +112,15 @@ export default function FinPurchaseOrders() {
     try {
       const r = await fetch('/api/fin/purchase-orders');
       const rj = await r.json();
-      if (rj.success && rj.data?.length) { setRecords(rj.data); }
-      else { setRecords(generateMockPOs()); toast.info('Sample data — no server records found'); }
-    } catch { setRecords(generateMockPOs()); toast.info('Sample data — API unavailable'); }
+      if (rj.success && Array.isArray(rj.data)) setRecords(rj.data);
+      else { setRecords([]); toast.error(rj.error || 'Failed to load purchase orders'); }
+    } catch { setRecords([]); toast.error('Failed to load purchase orders'); }
     try {
       const r = await fetch('/api/fin/sites');
       const rj = await r.json();
-      if (rj.success && rj.data?.length) setSites(rj.data);
-      else setSites([{ id: 1, name: 'TPP Adani Godda' }, { id: 2, name: 'TPP NTPC Barh' }, { id: 3, name: 'HO Mumbai' }]);
-    } catch { setSites([{ id: 1, name: 'TPP Adani Godda' }, { id: 2, name: 'TPP NTPC Barh' }, { id: 3, name: 'HO Mumbai' }]); }
+      if (rj.success && Array.isArray(rj.data)) setSites(rj.data);
+      else { setSites([]); toast.error(rj.error || 'Failed to load sites'); }
+    } catch { setSites([]); toast.error('Failed to load sites'); }
     setLoading(false);
   }, []);
   useEffect(() => { fetch_(); }, [fetch_]);
@@ -176,17 +172,11 @@ export default function FinPurchaseOrders() {
     const companyPan = companyProfile.pan || '';
     const logoHtml = companyProfile.logoUrl ? `<img src="${companyProfile.logoUrl}" alt="Logo" class="brand-logo"/>` : `<div class="brand-mark">PO</div>`;
 
-    const subtotal = r.subtotal || r.totalAmount || 0;
-    const taxAmount = r.taxAmount || 0;
-    const grandTotal = subtotal + taxAmount || r.totalAmount || 0;
-    const hasTax = !!(r.subtotal || r.taxAmount);
-    // FinPurchaseOrder stores a single lump taxAmount, not a CGST/SGST/IGST
-    // split, and has no vendor state to compare against. Same intra-state
-    // default used by fin-invoice-document.tsx: split evenly as CGST+SGST.
-    const cgstAmt = taxAmount / 2;
-    const sgstAmt = taxAmount / 2;
-    const gstRate = subtotal > 0 ? (taxAmount / subtotal) * 100 : 0;
-    const halfRate = (gstRate / 2).toFixed(1);
+    const parts = poBreakdown(r);
+    const grandTotal = parts.total;
+    // A breakdown larger than the total is stale (the amount was edited later): print the total only.
+    const hasTax = parts.consistent && parts.tax > 0;
+    const subtotal = hasTax ? parts.goods : grandTotal;
 
     const terms = (r.termsConditions || 'Delivery as per agreed schedule from PO date.\nPayment terms: 30 days after receipt of goods/services and invoice.\nSubject to inspection at site; rejections to be replaced within 48 hours.\nAll disputes subject to local jurisdiction.')
       .split('\n').filter(Boolean).map(t => `<li>${esc(t)}</li>`).join('');
@@ -287,7 +277,7 @@ export default function FinPurchaseOrders() {
 
       <div class="totals">
         <div class="totals-box">
-          ${hasTax ? `<div class="totals-row"><span>Subtotal:</span><span>${fmtNum(subtotal)}</span></div><div class="totals-row"><span>CGST (${halfRate}%):</span><span>${fmtNum(cgstAmt)}</span></div><div class="totals-row"><span>SGST (${halfRate}%):</span><span>${fmtNum(sgstAmt)}</span></div>` : ''}
+          ${hasTax ? `<div class="totals-row"><span>Subtotal:</span><span>${fmtNum(subtotal)}</span></div>${parts.charges > 0 ? `<div class="totals-row"><span>Freight &amp; other charges:</span><span>${fmtNum(parts.charges)}</span></div>` : ''}<div class="totals-row"><span>GST (${parts.gstRate}%):</span><span>${fmtNum(parts.tax)}</span></div>` : ''}
           <div class="totals-row grand"><span>Grand Total:</span><span>${fmtNum(grandTotal)}</span></div>
           <div class="totals-words">Rupees ${numToWords(grandTotal)}</div>
         </div>
@@ -339,8 +329,8 @@ export default function FinPurchaseOrders() {
 
   return (
     <div className="space-y-4 p-6">
-      <div className="vc-panel"><div className="vc-panel-header"><ShoppingCart size={15} className="text-[#f5a623]" /><span className="text-[12px] font-semibold text-[#e2e8f0]">Purchase Orders</span><span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-auto">{filtered.length}</span><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="ml-2 vc-input w-auto text-[11px] py-1"><option value="All">All Statuses</option>{PO_STATUSES.filter(s=>s!=='All').map(s=><option key={s} value={s}>{s}</option>)}</select><div className="ml-2"><SearchInput value={tc.search} onChange={tc.setSearch} placeholder="Search POs..." /></div>{selected.size>0&&<button onClick={()=>setBulkDeleteOpen(true)} className="vc-btn-danger flex items-center gap-1.5 ml-2 text-[11px]"><Trash2 size={13} /> Delete ({selected.size})</button>}<button onClick={() => setImportOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Upload size={13} /> Import</button>
-          <ExportButton records={records} columns={PO_COLUMNS} filename="fin-purchase-orders" /><button onClick={() => { setEditTarget(null); setForm({ ...EMPTY, poNo: '' }); setFormErrors({}); setFormOpen(true); }} className="vc-btn-primary flex items-center gap-1.5 ml-2 shrink-0"><Plus size={13} /> New PO</button></div>
+      <div className="vc-panel"><div className="vc-panel-header"><ShoppingCart size={15} className="text-[#f5a623]" /><span className="text-[12px] font-semibold text-[#e2e8f0]">Purchase Orders</span><span className="vc-badge bg-[#252e3a] text-[#8899aa] ml-auto">{filtered.length}</span><select value={statusFilter} onChange={e=>setStatusFilter(e.target.value)} className="ml-2 vc-input w-auto text-[11px] py-1"><option value="All">All Statuses</option>{PO_STATUSES.filter(s=>s!=='All').map(s=><option key={s} value={s}>{s}</option>)}</select><div className="ml-2"><SearchInput value={tc.search} onChange={tc.setSearch} placeholder="Search POs..." /></div>{isAdmin&&selected.size>0&&<button onClick={()=>setBulkDeleteOpen(true)} className="vc-btn-danger flex items-center gap-1.5 ml-2 text-[11px]"><Trash2 size={13} /> Delete ({selected.size})</button>}{isAdmin && <button onClick={() => setImportOpen(true)} className="vc-btn-ghost flex items-center gap-1.5 text-[11px]"><Upload size={13} /> Import</button>}
+          <ExportButton records={records} columns={PO_COLUMNS} filename="fin-purchase-orders" />{isAdmin && <button onClick={() => { setEditTarget(null); setForm({ ...EMPTY, poNo: '' }); setFormErrors({}); setFormOpen(true); }} className="vc-btn-primary flex items-center gap-1.5 ml-2 shrink-0"><Plus size={13} /> New PO</button>}</div>
         <div className="overflow-x-auto"><div className="max-h-[520px] overflow-y-auto"><table className="w-full text-[11px]"><thead className="sticky top-0 z-10"><tr className="bg-[#0f1318]">
         <th className="w-8 px-2"><Checkbox checked={allPageSelected} onCheckedChange={toggleAllOnPage} className="border-[#2a3542] data-[state=checked]:bg-[#f5a623] data-[state=checked]:border-[#f5a623]" /></th>
         <SortableTh label="PO No" sortKey="poNo" accessor={(r: PO) => r.poNo} sort={tc.sort} toggleSort={tc.toggleSort} />
@@ -352,7 +342,7 @@ export default function FinPurchaseOrders() {
         <SortableTh label="Amount" sortKey="totalAmount" accessor={(r: PO) => r.totalAmount} sort={tc.sort} toggleSort={tc.toggleSort} align="right" />
         <SortableTh label="Status" sortKey="status" accessor={(r: PO) => r.status} sort={tc.sort} toggleSort={tc.toggleSort} />
         <th className="py-2 px-3"></th>
-      </tr></thead><tbody className="divide-y divide-[#1a2028]">{tc.pageItems.map(r=><tr key={r.id} className={`hover:bg-[#141920] ${selected.has(r.id)?'bg-[#f5a623]/5':''}`}><td className="py-2.5 px-3"><Checkbox checked={selected.has(r.id)} onCheckedChange={()=>toggleRow(r.id)} className="border-[#2a3542] data-[state=checked]:bg-[#f5a623] data-[state=checked]:border-[#f5a623]" /></td><td className="py-2.5 px-3 text-[#f5a623] font-mono">{r.poNo}</td><td className="py-2.5 px-3 text-[#e2e8f0]">{r.vendorName}</td><td className="py-2.5 px-3 text-[#8899aa]">{r.site?.name||'—'}</td><td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.jobCode||'—'}</td><td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.date?.split('T')[0]}</td><td className="py-2.5 px-3 text-[#8899aa] max-w-[150px] truncate">{r.descriptionOfWork||'—'}</td><td className="py-2.5 px-3 text-[#e2e8f0] font-mono">₹{(r.totalAmount ?? 0).toLocaleString('en-IN')}</td><td className="py-2.5 px-3"><span className={`vc-badge ${r.status==='Approved'?'bg-[#00e676]/15 text-[#00e676]':r.status==='Draft'?'bg-[#5a6878]/15 text-[#5a6878]':'bg-[#ffab40]/15 text-[#ffab40]'}`}>{r.status}</span></td><td className="py-2.5 px-3"><div className="flex gap-1"><button onClick={()=>openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13}/></button><button onClick={()=>handlePrint(r)} className="p-1 rounded text-[#5a6878] hover:text-[#f5a623] hover:bg-[#f5a623]/10"><Printer size={13}/></button><button onClick={()=>{setDeleteTarget(r);setDeleteOpen(true);}} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13}/></button></div></td></tr>)}{tc.pageItems.length===0&&<tr><td colSpan={9} className="py-8 text-center text-[#5a6878]">No matching purchase orders</td></tr>}</tbody></table></div><PaginationBar page={tc.page} totalPages={tc.totalPages} pageSize={tc.pageSize} setPage={tc.setPage} setPageSize={tc.setPageSize} from={tc.from} to={tc.to} total={tc.total} /></div></div>
+      </tr></thead><tbody className="divide-y divide-[#1a2028]">{tc.pageItems.map(r=><tr key={r.id} className={`hover:bg-[#141920] ${selected.has(r.id)?'bg-[#f5a623]/5':''}`}><td className="py-2.5 px-3"><Checkbox checked={selected.has(r.id)} onCheckedChange={()=>toggleRow(r.id)} className="border-[#2a3542] data-[state=checked]:bg-[#f5a623] data-[state=checked]:border-[#f5a623]" /></td><td className="py-2.5 px-3 text-[#f5a623] font-mono">{r.poNo}</td><td className="py-2.5 px-3 text-[#e2e8f0]">{r.vendorName}</td><td className="py-2.5 px-3 text-[#8899aa]">{r.site?.name||'—'}</td><td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.jobCode||'—'}</td><td className="py-2.5 px-3 text-[#8899aa] font-mono">{r.date?.split('T')[0]}</td><td className="py-2.5 px-3 text-[#8899aa] max-w-[150px] truncate">{r.descriptionOfWork||'—'}</td><td className="py-2.5 px-3 text-[#e2e8f0] font-mono">₹{(r.totalAmount ?? 0).toLocaleString('en-IN')}</td><td className="py-2.5 px-3"><span className={`vc-badge ${r.status==='Approved'?'bg-[#00e676]/15 text-[#00e676]':r.status==='Draft'?'bg-[#5a6878]/15 text-[#5a6878]':'bg-[#ffab40]/15 text-[#ffab40]'}`}>{r.status}</span></td><td className="py-2.5 px-3"><div className="flex gap-1">{isAdmin&&<button onClick={()=>openEdit(r)} className="p-1 rounded text-[#5a6878] hover:text-[#00d4ff] hover:bg-[#00d4ff]/10"><Pencil size={13}/></button>}<button onClick={()=>handlePrint(r)} className="p-1 rounded text-[#5a6878] hover:text-[#f5a623] hover:bg-[#f5a623]/10"><Printer size={13}/></button>{isAdmin&&<button onClick={()=>{setDeleteTarget(r);setDeleteOpen(true);}} className="p-1 rounded text-[#5a6878] hover:text-[#ff3d3d] hover:bg-[#ff3d3d]/10"><Trash2 size={13}/></button>}</div></td></tr>)}{tc.pageItems.length===0&&<tr><td colSpan={10} className="py-8 text-center text-[#5a6878]">No matching purchase orders</td></tr>}</tbody></table></div><PaginationBar page={tc.page} totalPages={tc.totalPages} pageSize={tc.pageSize} setPage={tc.setPage} setPageSize={tc.setPageSize} from={tc.from} to={tc.to} total={tc.total} /></div></div>
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}><DialogContent aria-describedby={undefined} className="bg-[#161c24] border-[#252e3a] text-[#e2e8f0] sm:max-w-lg" onKeyDown={e => { if (e.key === 'Enter' && !(e.target as HTMLElement).matches('textarea, select')) { e.preventDefault(); handleSubmit(); } }}>
         <DialogHeader><DialogTitle className="text-[#f5a623]">{editTarget?'Edit PO':'New Purchase Order'}</DialogTitle></DialogHeader>
@@ -376,7 +366,7 @@ export default function FinPurchaseOrders() {
           <FormField label="Job Code" required error={formErrors.jobCode} hint="Flows this PO into Job-wise costing"><DatalistField id="po-job-code" value={form.jobCode} onChange={v=>setField('jobCode', v)} options={[...new Set(records.map(r => r.jobCode).filter(Boolean) as string[])]} placeholder="JOB-2026-001" /></FormField>
           <div className="grid grid-cols-2 gap-3">
             <FormField label="Total Amount (₹)"><input type="number" value={form.totalAmount||''} onChange={e=>setField('totalAmount', Number(e.target.value))} className="vc-input"/></FormField>
-            <FormField label="Status"><select value={form.status} onChange={e=>setField('status', e.target.value)} className="vc-input appearance-none"><option value="Draft">Draft</option><option value="Approved">Approved</option><option value="Closed">Closed</option></select></FormField>
+            <FormField label="Status"><select value={form.status} onChange={e=>setField('status', e.target.value)} className="vc-input appearance-none">{[...new Set(['Draft', 'Approved', 'Closed', ...(editTarget?.status ? [editTarget.status] : [])])].map(v => <option key={v} value={v}>{v}</option>)}</select></FormField>
           </div>
         </div>
         <DialogFooter><button onClick={()=>setFormOpen(false)} className="vc-btn-ghost">Cancel</button><button onClick={handleSubmit} disabled={submitting} className="vc-btn-primary flex items-center gap-1.5 disabled:opacity-50">{submitting?<Loader2 size={13} className="animate-spin"/>:<Plus size={13}/>}{editTarget?'Update':'Create'}</button></DialogFooter>
