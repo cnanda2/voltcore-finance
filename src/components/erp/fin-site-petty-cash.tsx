@@ -40,6 +40,27 @@ const todayStr = () => new Date().toLocaleDateString('en-CA');
 const signed = (e: Entry) => (e.type === RECEIVED ? e.amount : -e.amount);
 const blankForm = (siteId: string): FormState => ({ siteId, date: todayStr(), type: SPENT, category: '', jobCode: '', referenceNo: '', paymentMode: 'Cash', amount: '', description: '', remarks: '' });
 
+// Helper functions for period filtering
+const getWeekKey = (dateStr: string) => {
+  const d = new Date(dateStr);
+  const start = new Date(d);
+  start.setDate(d.getDate() - d.getDay());
+  return start.toISOString().slice(0, 10);
+};
+const getYearKey = (dateStr: string) => String(dateStr).slice(0, 4);
+const getWeekLabel = (weekStart: string) => {
+  const start = new Date(weekStart);
+  const end = new Date(start);
+  end.setDate(start.getDate() + 6);
+  return `${start.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })} - ${end.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}`;
+};
+const isInDateRange = (dateStr: string, start: string, end: string) => {
+  const d = new Date(dateStr).getTime();
+  const s = new Date(start).getTime();
+  const e = new Date(end).getTime();
+  return d >= s && d <= e;
+};
+
 async function api(method: string, body?: unknown, query = '') {
   const res = await fetch(`/api/fin/site-petty-cash${query}`, {
     method,
@@ -104,7 +125,12 @@ export default function FinSitePettyCash() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'dashboard' | 'book'>('dashboard');
   const [siteFilter, setSiteFilter] = useState(ALL);
+  const [periodType, setPeriodType] = useState<'month' | 'week' | 'year' | 'custom'>('month');
   const [monthFilter, setMonthFilter] = useState(ALL);
+  const [weekFilter, setWeekFilter] = useState(ALL);
+  const [yearFilter, setYearFilter] = useState(ALL);
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const [form, setForm] = useState<FormState | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
@@ -148,12 +174,33 @@ export default function FinSitePettyCash() {
   useEffect(() => { if (writableSites.length === 1 && entrySites !== 'all') setSiteFilter(String(writableSites[0].id)); }, [writableSites, entrySites]);
   const jobDesc = useMemo(() => new Map(jobs.map(j => [j.jobCode, j.description || ''])), [jobs]);
   const siteRows = useMemo(() => (siteFilter === ALL ? entries : entries.filter(e => String(e.siteId) === siteFilter)), [entries, siteFilter]);
+
+  // Generate period options based on type
   const months = useMemo(() => [...new Set(siteRows.map(e => monthKey(e.date)))].sort().reverse(), [siteRows]);
   useEffect(() => { if (monthFilter !== ALL && !months.includes(monthFilter)) setMonthFilter(ALL); }, [months, monthFilter]);
 
-  // Period = the chosen month (or everything); opening = cash in hand before it.
-  const period = useMemo(() => (monthFilter === ALL ? siteRows : siteRows.filter(e => monthKey(e.date) === monthFilter)), [siteRows, monthFilter]);
-  const opening = useMemo(() => (monthFilter === ALL ? 0 : siteRows.filter(e => monthKey(e.date) < monthFilter).reduce((t, e) => t + signed(e), 0)), [siteRows, monthFilter]);
+  const weeks = useMemo(() => [...new Set(siteRows.map(e => getWeekKey(e.date)))].sort().reverse(), [siteRows]);
+  useEffect(() => { if (weekFilter !== ALL && !weeks.includes(weekFilter)) setWeekFilter(ALL); }, [weeks, weekFilter]);
+
+  const years = useMemo(() => [...new Set(siteRows.map(e => getYearKey(e.date)))].sort().reverse(), [siteRows]);
+  useEffect(() => { if (yearFilter !== ALL && !years.includes(yearFilter)) setYearFilter(ALL); }, [years, yearFilter]);
+
+  // Calculate period based on selected filter type
+  const period = useMemo(() => {
+    if (periodType === 'month') return monthFilter === ALL ? siteRows : siteRows.filter(e => monthKey(e.date) === monthFilter);
+    if (periodType === 'week') return weekFilter === ALL ? siteRows : siteRows.filter(e => getWeekKey(e.date) === weekFilter);
+    if (periodType === 'year') return yearFilter === ALL ? siteRows : siteRows.filter(e => getYearKey(e.date) === yearFilter);
+    if (periodType === 'custom') return customStart && customEnd ? siteRows.filter(e => isInDateRange(e.date, customStart, customEnd)) : siteRows;
+    return siteRows;
+  }, [siteRows, periodType, monthFilter, weekFilter, yearFilter, customStart, customEnd]);
+
+  const opening = useMemo(() => {
+    if (periodType === 'month' && monthFilter !== ALL) return siteRows.filter(e => monthKey(e.date) < monthFilter).reduce((t, e) => t + signed(e), 0);
+    if (periodType === 'week' && weekFilter !== ALL) return siteRows.filter(e => getWeekKey(e.date) < weekFilter).reduce((t, e) => t + signed(e), 0);
+    if (periodType === 'year' && yearFilter !== ALL) return siteRows.filter(e => getYearKey(e.date) < yearFilter).reduce((t, e) => t + signed(e), 0);
+    if (periodType === 'custom' && customStart) return siteRows.filter(e => new Date(e.date) < new Date(customStart)).reduce((t, e) => t + signed(e), 0);
+    return 0;
+  }, [siteRows, periodType, monthFilter, weekFilter, yearFilter, customStart]);
   const received = period.filter(e => e.type === RECEIVED).reduce((t, e) => t + e.amount, 0);
   const spentRows = period.filter(e => e.type === SPENT);
   const spent = spentRows.reduce((t, e) => t + e.amount, 0);
@@ -389,7 +436,13 @@ export default function FinSitePettyCash() {
   const lbl = 'block text-[10px] font-semibold text-[#8899aa] uppercase mb-1';
   const th = 'text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap';
   const formJobs = form ? jobs.filter(j => String(j.siteId) === form.siteId) : [];
-  const periodName = monthFilter === ALL ? 'All months' : monthLabel(monthFilter);
+  const periodName = useMemo(() => {
+    if (periodType === 'month') return monthFilter === ALL ? 'All months' : monthLabel(monthFilter);
+    if (periodType === 'week') return weekFilter === ALL ? 'All weeks' : `Week of ${getWeekLabel(weekFilter)}`;
+    if (periodType === 'year') return yearFilter === ALL ? 'All years' : `Year ${yearFilter}`;
+    if (periodType === 'custom') return customStart && customEnd ? `${day(customStart)} to ${day(customEnd)}` : 'Custom range';
+    return 'All time';
+  }, [periodType, monthFilter, weekFilter, yearFilter, customStart, customEnd]);
   const multiSite = siteFilter === ALL && new Set(entries.map(e => e.siteId)).size > 1;
 
   return (
@@ -405,10 +458,20 @@ export default function FinSitePettyCash() {
             <option value={ALL}>All sites</option>
             {sites.map(s => <option key={s.id} value={String(s.id)}>{s.siteCode} — {s.name}</option>)}
           </select>
-          <select value={monthFilter} onChange={e => setMonthFilter(e.target.value)} className={sel} aria-label="Month">
-            <option value={ALL}>All months</option>
-            {months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}
-          </select>
+          <div className="flex rounded-lg border border-[#252e3a] p-0.5">
+            {(['month', 'week', 'year', 'custom'] as const).map(pt => (
+              <button key={pt} onClick={() => { setPeriodType(pt); if (pt === 'month') setMonthFilter(ALL); else if (pt === 'week') setWeekFilter(ALL); else if (pt === 'year') setYearFilter(ALL); }} className={`rounded-md px-2 py-1 text-[10px] font-semibold capitalize ${periodType === pt ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:text-[#e2e8f0]'}`}>{pt}</button>
+            ))}
+          </div>
+          {periodType === 'month' && <select value={monthFilter} onChange={e => setMonthFilter(e.target.value)} className={sel} aria-label="Month"><option value={ALL}>All months</option>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>}
+          {periodType === 'week' && <select value={weekFilter} onChange={e => setWeekFilter(e.target.value)} className={sel} aria-label="Week"><option value={ALL}>All weeks</option>{weeks.map(w => <option key={w} value={w}>{getWeekLabel(w)}</option>)}</select>}
+          {periodType === 'year' && <select value={yearFilter} onChange={e => setYearFilter(e.target.value)} className={sel} aria-label="Year"><option value={ALL}>All years</option>{years.map(y => <option key={y} value={y}>{y}</option>)}</select>}
+          {periodType === 'custom' && (
+            <div className="flex gap-1">
+              <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className={sel} placeholder="From" title="Start date" />
+              <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className={sel} placeholder="To" title="End date" />
+            </div>
+          )}
           <div className="flex rounded-lg border border-[#252e3a] p-0.5">
             {([['dashboard', 'Dashboard', LayoutDashboard], ['book', 'Cash Book', BookOpen]] as const).map(([key, label, Icon]) => (
               <button key={key} onClick={() => setTab(key)} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] ${tab === key ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:text-[#e2e8f0]'}`}><Icon size={12} />{label}</button>
@@ -424,7 +487,12 @@ export default function FinSitePettyCash() {
       </div>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={monthFilter === ALL ? 'Start of the cash book' : 'Cash in hand at month start'} />
+        <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={
+          periodType === 'month' ? (monthFilter === ALL ? 'Start of the cash book' : 'Cash in hand at month start') :
+          periodType === 'week' ? (weekFilter === ALL ? 'Start of the cash book' : 'Cash in hand at week start') :
+          periodType === 'year' ? (yearFilter === ALL ? 'Start of the cash book' : 'Cash in hand at year start') :
+          periodType === 'custom' && customStart ? 'Cash in hand at period start' : 'Start of the cash book'
+        } />
         <Tile label="Received" value={inr(received)} note={`${period.filter(e => e.type === RECEIVED).length} receipts`} />
         <Tile label="Spent" value={inr(spent)} note={`${spentRows.length} payments`} />
         <Tile label="Closing balance" value={inr(closing)} tone={closing < 0 ? 'bad' : undefined} note={closing < 0 ? 'Overspent — more paid out than received' : 'Cash in hand'} />
