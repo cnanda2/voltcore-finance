@@ -109,8 +109,13 @@ export default function FinSitePettyCash() {
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
   const [entrySites, setEntrySites] = useState<'all' | string[]>([]);
+  const [importMode, setImportMode] = useState(false);
+  const [importTab, setImportTab] = useState<'upload' | 'map' | 'preview' | 'status'>('upload');
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importData, setImportData] = useState<ExcelRow[]>([]);
   const [importBusy, setImportBusy] = useState(false);
   const [importResult, setImportResult] = useState<{ success: number; failed: number; errors: string[] } | null>(null);
+  const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -250,23 +255,78 @@ export default function FinSitePettyCash() {
     }
   };
 
-  const handleImportFile = async (file: File) => {
+  const downloadTemplate = async () => {
+    try {
+      const filename = `site-petty-cash-import-template.xlsx`;
+      await generateExcelFile(
+        [
+          {
+            date: '2026-12-10',
+            voucherNo: 'Template',
+            siteCode: 'SITE-004',
+            category: 'Fuel Expenses',
+            jobCode: 'JOB-001',
+            referenceNo: 'NA',
+            paymentMode: 'Cash',
+            description: 'Replace with your data',
+            received: undefined,
+            spent: 1000,
+            balance: 0,
+            remarks: 'Example row',
+          },
+        ],
+        filename
+      );
+      toast.success('Template downloaded');
+    } catch (e: any) {
+      toast.error('Failed to download template');
+    }
+  };
+
+  const handleFileSelect = async (file: File) => {
     if (!file) return;
-    setImportBusy(true);
+    setImportFile(file);
     try {
       const rows = await parseExcelFile(file);
-      if (!rows.length) {
-        toast.error('No valid rows found in the file');
-        setImportBusy(false);
-        return;
-      }
+      setImportData(rows);
+      setImportTab('preview');
+      toast.success(`Parsed ${rows.length} rows`);
+    } catch (e: any) {
+      toast.error('Failed to parse file: ' + (e.message || 'Unknown error'));
+    }
+  };
 
+  const handleDrag = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragenter' || e.type === 'dragover') {
+      setDragActive(true);
+    } else if (e.type === 'dragleave') {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleFileSelect(file);
+  };
+
+  const confirmImport = async () => {
+    if (!importData.length) {
+      toast.error('No data to import');
+      return;
+    }
+    setImportBusy(true);
+    try {
       const errors: string[] = [];
       let success = 0;
       const siteMap = new Map(sites.map(s => [s.siteCode.toLowerCase(), s.id]));
 
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
+      for (let i = 0; i < importData.length; i++) {
+        const row = importData[i];
         try {
           const siteId = row.site ? siteMap.get(row.site.toLowerCase()) : undefined;
           if (!siteId) {
@@ -274,7 +334,6 @@ export default function FinSitePettyCash() {
             continue;
           }
 
-          // Determine type from received/spent columns
           const hasReceived = row.received && Number(row.received) > 0;
           const hasSpent = row.spent && Number(row.spent) > 0;
           if (!hasReceived && !hasSpent) {
@@ -308,6 +367,7 @@ export default function FinSitePettyCash() {
       }
 
       setImportResult({ success, failed: errors.length, errors: errors.slice(0, 10) });
+      setImportTab('status');
       if (success > 0) {
         await load();
         toast.success(`Imported ${success} entries`);
@@ -319,7 +379,6 @@ export default function FinSitePettyCash() {
       toast.error(e.message || 'Import failed');
     } finally {
       setImportBusy(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -358,9 +417,9 @@ export default function FinSitePettyCash() {
           {readOnly
             ? <span className="vc-badge flex items-center gap-1 bg-[#252e3a] text-[#8899aa]" title="Entries are made by the Site Manager"><Eye size={11} /> Read only</span>
             : <button onClick={openCreate} className="vc-btn-primary flex items-center gap-1.5"><Plus size={13} /> New Entry</button>}
-          {!readOnly && <button onClick={() => fileInputRef.current?.click()} disabled={importBusy} className="vc-btn-ghost flex items-center gap-1.5" title="Import from Excel"><Upload size={13} /> Import</button>}
+          {!readOnly && <button onClick={() => setImportMode(true)} className="vc-btn-ghost flex items-center gap-1.5" title="Import from Excel"><Upload size={13} /> Import</button>}
           <button onClick={exportExcel} className="vc-btn-ghost flex items-center gap-1.5"><Download size={13} /> Export</button>
-          <input ref={fileInputRef} type="file" accept=".xlsx,.xls" onChange={e => e.target.files?.[0] && handleImportFile(e.target.files[0])} style={{ display: 'none' }} />
+          <input ref={fileInputRef} type="file" accept=".xlsx,.xls" onChange={e => e.target.files?.[0] && handleFileSelect(e.target.files[0])} style={{ display: 'none' }} />
         </div>
       </div>
 
@@ -554,39 +613,179 @@ export default function FinSitePettyCash() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={!!importResult} onOpenChange={o => { if (!o) setImportResult(null); }}>
-        <DialogContent aria-describedby={undefined} className="border-[#252e3a] bg-[#161c24] text-[#e2e8f0] sm:max-w-md">
-          <DialogHeader><DialogTitle>Import Results</DialogTitle></DialogHeader>
-          {importResult && (
+      <Dialog open={importMode} onOpenChange={o => { if (!o) { setImportMode(false); setImportTab('upload'); setImportFile(null); setImportData([]); setImportResult(null); } }}>
+        <DialogContent aria-describedby={undefined} className="border-[#252e3a] bg-[#161c24] text-[#e2e8f0] sm:max-w-4xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <button onClick={() => setImportMode(false)} className="text-[#5a6878] hover:text-[#e2e8f0]">← Data Import</button>
+              </div>
+              <div className="flex gap-1 rounded-lg border border-[#252e3a] p-0.5">
+                {(['upload', 'preview', 'status'] as const).map(tab => (
+                  <button
+                    key={tab}
+                    onClick={() => setImportTab(tab)}
+                    disabled={tab === 'preview' && !importData.length}
+                    className={`rounded-md px-3 py-1 text-[11px] font-semibold capitalize transition ${importTab === tab ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] disabled:opacity-50'}`}
+                  >
+                    {tab === 'upload' && '📤 Upload'}{tab === 'preview' && '👁 Preview'}{tab === 'status' && '✓ Status'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </DialogHeader>
+
+          {importTab === 'upload' && (
+            <div className="grid grid-cols-3 gap-6">
+              <div className="col-span-2 space-y-6">
+                <div>
+                  <h3 className="mb-2 text-[14px] font-bold text-[#e2e8f0]">Import Excel Spreadsheet</h3>
+                  <p className="text-[12px] text-[#8899aa]">Upload your Petty Cash data to begin the automated import process. We support .xlsx and .csv formats.</p>
+                </div>
+
+                <div
+                  onDragEnter={handleDrag}
+                  onDragLeave={handleDrag}
+                  onDragOver={handleDrag}
+                  onDrop={handleDrop}
+                  className={`rounded-lg border-2 border-dashed p-12 text-center transition ${dragActive ? 'border-[#f5a623] bg-[#f5a623]/5' : 'border-[#252e3a] hover:border-[#f5a623]/50'}`}
+                >
+                  <div className="mb-3 text-[32px]">📄</div>
+                  <div className="mb-1 text-[14px] font-semibold text-[#e2e8f0]">Drag and drop file here</div>
+                  <div className="mb-4 text-[12px] text-[#8899aa]">or click to browse from your computer</div>
+                  <button
+                    onClick={() => fileInputRef.current?.click()}
+                    className="vc-btn-primary rounded-lg px-6 py-2.5 text-[12px] font-semibold"
+                  >
+                    📁 Select File
+                  </button>
+                </div>
+
+                {importFile && (
+                  <div className="rounded-lg bg-[#0f1318] p-3">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8899aa]">Selected File</div>
+                    <div className="mt-2 flex items-center justify-between">
+                      <div className="text-[12px] text-[#e2e8f0]">{importFile.name}</div>
+                      <button onClick={() => { setImportFile(null); setImportData([]); }} className="text-[11px] text-[#ff3d3d] hover:underline">Remove</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-[#252e3a] bg-[#0f1318] p-4">
+                <div className="mb-3 text-[12px] font-bold text-[#e2e8f0]">📋 Setup Guide</div>
+                <div className="space-y-2.5 text-[11px] text-[#8899aa]">
+                  <div>
+                    <div className="mb-1 text-[#00d4ff]">✓ Download Template</div>
+                    <p>Get a sample file with correct column structure</p>
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[#00d4ff]">✓ Required Fields</div>
+                    <p>Date, Site Code, Description, and Amount (Received or Spent)</p>
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[#00d4ff]">✓ Expense Head</div>
+                    <p>Required for Debit (spent) entries only</p>
+                  </div>
+                  <div>
+                    <div className="mb-1 text-[#00d4ff]">✓ Job Code</div>
+                    <p>Must belong to the specified site</p>
+                  </div>
+                </div>
+                <button
+                  onClick={downloadTemplate}
+                  className="mt-4 w-full rounded-lg border border-[#252e3a] px-3 py-2.5 text-[11px] font-semibold text-[#00d4ff] hover:bg-[#00d4ff]/10 transition"
+                >
+                  📥 Download Template
+                </button>
+              </div>
+            </div>
+          )}
+
+          {importTab === 'preview' && (
             <div className="space-y-3">
-              <div className="rounded-lg bg-[#0f1318] p-3">
-                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-[#8899aa]">Summary</div>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <div className="rounded bg-[#252e3a] p-2 text-center">
-                    <div className="text-[18px] font-bold text-[#00d4ff]">{importResult.success}</div>
-                    <div className="text-[10px] text-[#8899aa]">Imported</div>
-                  </div>
-                  <div className="rounded bg-[#252e3a] p-2 text-center">
-                    <div className="text-[18px] font-bold text-[#ff3d3d]">{importResult.failed}</div>
-                    <div className="text-[10px] text-[#8899aa]">Failed</div>
-                  </div>
+              <div>
+                <h3 className="mb-2 text-[14px] font-bold text-[#e2e8f0]">Preview Imported Data</h3>
+                <p className="text-[12px] text-[#8899aa]">Review your data before importing. {importData.length} rows will be imported.</p>
+              </div>
+              <div className="max-h-[400px] overflow-x-auto rounded-lg border border-[#252e3a]">
+                <table className="w-full text-[10px]">
+                  <thead className="bg-[#0f1318] sticky top-0">
+                    <tr>
+                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Date</th>
+                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Site</th>
+                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Description</th>
+                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Head</th>
+                      <th className="border-b border-[#252e3a] px-2 py-2 text-right text-[#8899aa]">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {importData.slice(0, 20).map((row, i) => (
+                      <tr key={i} className="border-b border-[#252e3a] hover:bg-[#0f1318]/50">
+                        <td className="px-2 py-1.5 text-[#8899aa]">{row.date}</td>
+                        <td className="px-2 py-1.5 text-[#e2e8f0]">{row.site}</td>
+                        <td className="px-2 py-1.5 text-[#e2e8f0] max-w-[150px] truncate">{row.description}</td>
+                        <td className="px-2 py-1.5 text-[#8899aa]">{row.head || '—'}</td>
+                        <td className="px-2 py-1.5 text-right font-mono text-[#e2e8f0]">
+                          {row.received ? `₹${Number(row.received).toLocaleString('en-IN')}` : row.spent ? `-₹${Number(row.spent).toLocaleString('en-IN')}` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {importData.length > 20 && <p className="text-[11px] text-[#8899aa]">... and {importData.length - 20} more rows</p>}
+            </div>
+          )}
+
+          {importTab === 'status' && importResult && (
+            <div className="space-y-4">
+              <div>
+                <h3 className="mb-2 text-[14px] font-bold text-[#e2e8f0]">Import Results</h3>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-lg bg-[#0f1318] p-4 text-center">
+                  <div className="text-[32px] font-bold text-[#00d4ff]">{importResult.success}</div>
+                  <div className="mt-1 text-[11px] text-[#8899aa] uppercase tracking-wider">Successfully Imported</div>
+                </div>
+                <div className="rounded-lg bg-[#0f1318] p-4 text-center">
+                  <div className="text-[32px] font-bold text-[#ff3d3d]">{importResult.failed}</div>
+                  <div className="mt-1 text-[11px] text-[#8899aa] uppercase tracking-wider">Failed Rows</div>
                 </div>
               </div>
               {importResult.errors.length > 0 && (
-                <div className="rounded-lg bg-[#0f1318] p-3">
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#ff3d3d]">Errors</div>
-                  <div className="max-h-[200px] space-y-1 overflow-y-auto">
+                <div className="rounded-lg border border-[#ff3d3d]/30 bg-[#ff3d3d]/5 p-3">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#ff3d3d]">❌ Errors</div>
+                  <div className="max-h-[300px] space-y-1 overflow-y-auto text-[10px] text-[#ff3d3d]">
                     {importResult.errors.map((err, i) => (
-                      <div key={i} className="text-[10px] text-[#ff3d3d]">{err}</div>
+                      <div key={i}>• {err}</div>
                     ))}
-                    {importResult.failed > 10 && <div className="text-[10px] text-[#8899aa]">... and {importResult.failed - 10} more</div>}
+                    {importResult.failed > 10 && <div className="mt-2 text-[#8899aa]">... and {importResult.failed - 10} more errors</div>}
                   </div>
                 </div>
               )}
             </div>
           )}
-          <DialogFooter>
-            <button onClick={() => setImportResult(null)} className="vc-btn-primary">Done</button>
+
+          <DialogFooter className="mt-6 border-t border-[#252e3a] pt-4">
+            {importTab === 'upload' && (
+              <>
+                <button onClick={() => setImportMode(false)} className="vc-btn-ghost">Cancel</button>
+                <button onClick={() => importData.length > 0 && setImportTab('preview')} disabled={!importData.length} className="vc-btn-primary disabled:opacity-50">Next</button>
+              </>
+            )}
+            {importTab === 'preview' && (
+              <>
+                <button onClick={() => setImportTab('upload')} className="vc-btn-ghost">Back</button>
+                <button onClick={confirmImport} disabled={importBusy} className="vc-btn-primary flex items-center gap-1.5 disabled:opacity-50">
+                  {importBusy && <Loader2 size={12} className="animate-spin" />}
+                  {importBusy ? 'Importing...' : 'Import'}
+                </button>
+              </>
+            )}
+            {importTab === 'status' && (
+              <button onClick={() => setImportMode(false)} className="vc-btn-primary">Done</button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
