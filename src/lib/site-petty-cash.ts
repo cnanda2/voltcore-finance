@@ -1,11 +1,13 @@
 /**
  * Site Petty Cash — a site's cash book. Each entry is money received at the
  * site (from HO / a manager) or money spent there, against a job of that site.
- * Entries live in FinPettyCash, tagged linkedType = SITE_BOOK, so the Finance
- * dashboard's petty-cash in/out totals include them.
+ * Entries live in FinCashEntry, in the site's own FinCashBook, linked to the
+ * expense head (FinCashHead), Job Master and the PO — see src/lib/cash-book.ts.
+ * The Finance dashboard's petty-cash in/out totals include them.
  */
 
-export const SITE_BOOK = 'SiteCashBook'
+import { type FieldErrors, TEXT_MAX, checkAmount, checkDate, checkText, compact, maxMessage } from './field-rules'
+
 export const RECEIVED = 'Credit' // money into the site's cash
 export const SPENT = 'Debit' // money paid out from it
 export const RECEIPT_HEAD = 'Amount Received'
@@ -21,6 +23,35 @@ export const EXPENSE_HEADS = [
 export const PAYMENT_MODES = ['Cash', 'UPI', 'RTGS', 'NEFT', 'Cheque'] as const
 
 const isOneOf = (list: readonly string[], v: unknown) => list.find(x => x.toLowerCase() === String(v ?? '').trim().toLowerCase())
+
+export type SiteField = 'siteId' | 'date' | 'category' | 'jobCode' | 'amount' | 'paymentMode' | 'description' | 'referenceNo' | 'remarks'
+
+/**
+ * Field-level rules for the site entry form. `jobs` are the Job Master rows with
+ * their siteId, so a job from another site is caught before saving.
+ */
+export function validateSiteForm(f: {
+  siteId: unknown; date: unknown; type: unknown; category: unknown; jobCode: unknown; amount: unknown;
+  paymentMode: unknown; description: unknown; referenceNo?: unknown; remarks?: unknown
+}, jobs: { jobCode: string; siteId: number }[]): FieldErrors<SiteField> {
+  const spent = f.type === SPENT
+  const job = String(f.jobCode ?? '').trim()
+  const jobAtSite = job ? jobs.some(j => j.jobCode === job && j.siteId === Number(f.siteId)) : true
+  return compact<SiteField>({
+    siteId: Number(f.siteId) > 0 ? undefined : 'Select a site',
+    date: checkDate(f.date),
+    category: spent ? (isOneOf(EXPENSE_HEADS, f.category) ? undefined : 'Choose an expense head') : undefined,
+    jobCode: spent && !job ? 'Choose the job this expense is for' : !jobAtSite ? 'This job does not belong to the selected site' : undefined,
+    amount: checkAmount(f.amount),
+    paymentMode: isOneOf(PAYMENT_MODES, f.paymentMode) ? undefined : 'Choose a payment mode',
+    description: checkText(f.description, {
+      required: spent ? 'Enter who was paid or what was bought' : 'Enter who the money was received from',
+      max: TEXT_MAX.description,
+    }),
+    referenceNo: checkText(f.referenceNo, { max: TEXT_MAX.reference }),
+    remarks: checkText(f.remarks, { max: TEXT_MAX.remarks }),
+  })
+}
 
 export interface EntryInput {
   siteId?: unknown; date?: unknown; type?: unknown; category?: unknown; amount?: unknown; paymentMode?: unknown
@@ -49,6 +80,9 @@ export async function checkEntry(db: any, input: EntryInput) {
 
   const description = String(input.description ?? '').trim()
   if (!description) return { error: type === RECEIVED ? 'Enter who the money was received from' : 'Enter who was paid or what was bought' } as const
+  if (description.length > TEXT_MAX.description) return { error: maxMessage(TEXT_MAX.description) } as const
+  if (String(input.remarks ?? '').trim().length > TEXT_MAX.remarks) return { error: `Remarks ${maxMessage(TEXT_MAX.remarks).toLowerCase()}` } as const
+  if (String(input.referenceNo ?? '').trim().length > TEXT_MAX.reference) return { error: `PO number ${maxMessage(TEXT_MAX.reference).toLowerCase()}` } as const
 
   let category: string = RECEIPT_HEAD
   let jobCode: string | null = null

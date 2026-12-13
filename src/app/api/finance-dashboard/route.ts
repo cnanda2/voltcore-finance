@@ -14,7 +14,8 @@ export async function GET(request: NextRequest) {
       pdb.journalEntry.findMany(),
       pdb.budgetItem.findMany(),
       pdb.finPaymentAdvice.findMany(),
-      pdb.finPettyCash.findMany(),
+      // Petty-cash vouchers plus the HO / site cash books (FinCashEntry), as before the books moved to their own table.
+      Promise.all([pdb.finPettyCash.findMany({ select: { type: true, amount: true } }), pdb.finCashEntry.findMany({ select: { type: true, amount: true } })]).then(([a, b]) => [...a, ...b]),
       pdb.finInvoice.findMany(),
       pdb.finPurchaseOrder.findMany(),
       pdb.finParty.findMany(),

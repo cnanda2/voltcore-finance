@@ -120,3 +120,6 @@ Thumbs.db
 
 # Reference/example folders
 superadmin_example/
+
+# Data backups written by scripts (financial data, never commit)
+backups/

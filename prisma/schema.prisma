@@ -1158,10 +1158,10 @@ model AccountsPayable {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  site    FinSite?          @relation(fields: [siteId], references: [id], onDelete: SetNull)
-  party   FinParty?         @relation(fields: [partyId], references: [id], onDelete: SetNull)
-  po      FinPurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
-  taxCode FinTaxCode?       @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  site    FinSite?              @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  party   FinParty?             @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  po      FinPurchaseOrder?     @relation(fields: [poId], references: [id], onDelete: SetNull)
+  taxCode FinTaxCode?           @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
   lines   AccountsPayableLine[]
 
   @@index([billNo])
@@ -1233,9 +1233,9 @@ model AccountsReceivable {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  site    FinSite?   @relation(fields: [siteId], references: [id], onDelete: SetNull)
-  party   FinParty?  @relation(fields: [partyId], references: [id], onDelete: SetNull)
-  taxCode FinTaxCode? @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
+  site      FinSite?      @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  party     FinParty?     @relation(fields: [partyId], references: [id], onDelete: SetNull)
+  taxCode   FinTaxCode?   @relation(fields: [taxCodeId], references: [id], onDelete: SetNull)
   workOrder FinWorkOrder? @relation(fields: [workOrderId], references: [id], onDelete: SetNull)
 
   @@index([invoiceNo])
@@ -1249,25 +1249,25 @@ model AccountsReceivable {
 }
 
 model BankAccount {
-  id                     Int      @id @default(autoincrement())
-  accountName            String
-  bankName               String
-  branch                 String?
-  accountNo              String   @unique
-  ifsc                   String?
-  type                   String   @default("Current")
-  balance                Float    @default(0)
-  currency               String   @default("INR")
-  status                 String   @default("Active")
-  finAccountId           Int?
-  createdAt              DateTime @default(now())
-  updatedAt              DateTime @updatedAt
+  id           Int      @id @default(autoincrement())
+  accountName  String
+  bankName     String
+  branch       String?
+  accountNo    String   @unique
+  ifsc         String?
+  type         String   @default("Current")
+  balance      Float    @default(0)
+  currency     String   @default("INR")
+  status       String   @default("Active")
+  finAccountId Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   transactions             BankTransaction[]
   reconciliationStatements BankReconciliationStatement[]
   finPayments              FinPayment[]
   finPaymentAdvices        FinPaymentAdvice[]
-  finAccount               FinAccount?        @relation(fields: [finAccountId], references: [id], onDelete: SetNull)
+  finAccount               FinAccount?                   @relation(fields: [finAccountId], references: [id], onDelete: SetNull)
   finReceipts              FinReceipt[]
   expenseClaims            FinExpenseClaim[]
 
@@ -1276,30 +1276,30 @@ model BankAccount {
 }
 
 model BankTransaction {
-  id                     Int      @id @default(autoincrement())
-  bankAccountId          Int
-  date                   DateTime @db.Date
-  type                   String?
-  transactionType        String? // Payment | Receipt | Contra | Transfer | Charges | Interest
-  amount                 Float
-  balance                Float    @default(0)
-  reference              String?
-  party                  String?
-  description            String?
-  category               String?
-  siteCode               String? // site wise costing
-  jobCode                String? // job wise costing
-  poNo                   String? // purchase order reference
-  costCenter             String? // cost center reference
-  department             String? // department wise costing
-  projectManager         String? // accountability
-  status                 String   @default("Completed")
-  reconciled             Boolean  @default(false)
+  id                        Int      @id @default(autoincrement())
+  bankAccountId             Int
+  date                      DateTime @db.Date
+  type                      String?
+  transactionType           String? // Payment | Receipt | Contra | Transfer | Charges | Interest
+  amount                    Float
+  balance                   Float    @default(0)
+  reference                 String?
+  party                     String?
+  description               String?
+  category                  String?
+  siteCode                  String? // site wise costing
+  jobCode                   String? // job wise costing
+  poNo                      String? // purchase order reference
+  costCenter                String? // cost center reference
+  department                String? // department wise costing
+  projectManager            String? // accountability
+  status                    String   @default("Completed")
+  reconciled                Boolean  @default(false)
   reconciliationStatementId Int?
-  createdAt              DateTime @default(now())
-  updatedAt              DateTime @updatedAt
+  createdAt                 DateTime @default(now())
+  updatedAt                 DateTime @updatedAt
 
-  bankAccount             BankAccount @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  bankAccount             BankAccount                  @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
   reconciliationStatement BankReconciliationStatement? @relation(fields: [reconciliationStatementId], references: [id], onDelete: SetNull)
 
   @@index([bankAccountId])
@@ -1312,24 +1312,24 @@ model BankTransaction {
 
 // ── Finance – Bank Reconciliation Statement (maker/checker workflow) ──
 model BankReconciliationStatement {
-  id              Int      @id @default(autoincrement())
+  id              Int       @id @default(autoincrement())
   bankAccountId   Int
-  statementRef    String   @unique
-  reconDate       DateTime @db.Date
-  openingBalance  Float    @default(0)
-  closingBalance  Float    @default(0)
-  status          String   @default("Draft") // Draft | Pending | Approved | Rejected
+  statementRef    String    @unique
+  reconDate       DateTime  @db.Date
+  openingBalance  Float     @default(0)
+  closingBalance  Float     @default(0)
+  status          String    @default("Draft") // Draft | Pending | Approved | Rejected
   makerId         String?
   checkerId       String?
   approvedAt      DateTime?
   rejectedAt      DateTime?
   rejectionReason String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  bankAccount BankAccount @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
+  bankAccount  BankAccount       @relation(fields: [bankAccountId], references: [id], onDelete: Cascade)
   transactions BankTransaction[]
-  approvals FinApprovalLog[]
+  approvals    FinApprovalLog[]
 
   @@index([bankAccountId])
   @@index([reconDate])
@@ -1427,6 +1427,9 @@ model FinSite {
   finBudgets                  FinBudget[]
   finAssets                   FinAsset[]
   finPettyCashes              FinPettyCash[]
+  cashBook                    FinCashBook?
+  cashEntriesAsCategory       FinCashEntry[]               @relation("CashEntryCategory")
+  cashEntriesAsLocation       FinCashEntry[]               @relation("CashEntryLocation")
   finPettyCashReconciliations FinPettyCashReconciliation[]
   cashRequests                FinCashRequest[]
   budgetItems                 BudgetItem[]
@@ -1556,28 +1559,28 @@ model FinAccessAuditLog {
 
 // ── Finance Master: Party (Client/Vendor) ─────────────────────────────────────
 model FinParty {
-  id           Int      @id @default(autoincrement())
-  code         String?  @unique
-  name         String   @unique
-  shortName    String?
-  partyType    String   @default("Other") // Customer | Vendor | Employee | Advance Holder | Other
-  gstin        String?
-  pan          String?
-  address      String?
-  state        String?
-  stateCode    String?
-  contact      String?
-  udyam        String?
-  tdsSection   String?
-  tdsRate      Float    @default(0)
-  gstTreatment String   @default("Unregistered") // Unregistered | Registered | Composition
-  taxType      String   @default("Auto") // Auto | Intra-State (CGST+SGST) | Inter-State (IGST) | Exempt/SEZ
-  paymentTerms String? // e.g. "Net 30", "Net 45", "Advance"
-  creditDays   Int?
+  id            Int      @id @default(autoincrement())
+  code          String?  @unique
+  name          String   @unique
+  shortName     String?
+  partyType     String   @default("Other") // Customer | Vendor | Employee | Advance Holder | Other
+  gstin         String?
+  pan           String?
+  address       String?
+  state         String?
+  stateCode     String?
+  contact       String?
+  udyam         String?
+  tdsSection    String?
+  tdsRate       Float    @default(0)
+  gstTreatment  String   @default("Unregistered") // Unregistered | Registered | Composition
+  taxType       String   @default("Auto") // Auto | Intra-State (CGST+SGST) | Inter-State (IGST) | Exempt/SEZ
+  paymentTerms  String? // e.g. "Net 30", "Net 45", "Advance"
+  creditDays    Int?
   contractValue Decimal? @db.Decimal(15, 2)
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   sites               FinSite[]
   invoices            FinInvoice[]
@@ -1844,9 +1847,9 @@ model FinTaxCode {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  invoices        FinInvoice[]
+  invoices            FinInvoice[]
   accountsReceivables AccountsReceivable[]
-  accountsPayable      AccountsPayable[]
+  accountsPayable     AccountsPayable[]
 
   @@index([status])
   @@map("FinTaxCode")
@@ -2160,6 +2163,99 @@ model FinPettyCash {
   @@map("FinPettyCash")
 }
 
+/// A petty-cash book: the head-office book (kind HO) or one site's book (kind SITE, linked to its site).
+model FinCashBook {
+  id             Int       @id @default(autoincrement())
+  code           String    @unique // "HO" or the site code
+  name           String
+  kind           String // HO | SITE
+  siteId         Int?      @unique
+  openingBalance Float     @default(0)
+  openingDate    DateTime? @db.Date
+  status         String    @default("Active")
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  site    FinSite?       @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  entries FinCashEntry[]
+
+  @@index([kind])
+  @@map("FinCashBook")
+}
+
+/// Account types / expense heads used by the cash books (Validation sheet codes 01, 02, ...).
+model FinCashHead {
+  id        Int      @id @default(autoincrement())
+  scope     String // HO | SITE
+  code      String? // "01", "02", ... where the workbook numbers them
+  name      String
+  isReceipt Boolean  @default(false) // money in (Amount Received / RECEIPT)
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  entries FinCashEntry[]
+
+  @@unique([scope, name])
+  @@map("FinCashHead")
+}
+
+/// One movement in a cash book. Running balance is worked out when read, never stored.
+model FinCashEntry {
+  id             Int      @id @default(autoincrement())
+  voucherNo      String   @unique
+  bookId         Int
+  date           DateTime @db.Date
+  type           String // Credit = received, Debit = paid out
+  amount         Float
+  headId         Int
+  jobId          Int?
+  poId           Int? // ERP purchase order, when the PO / WO number is one
+  poRef          String? // PO / WO number as written, when it is not (yet) an ERP PO
+  categorySiteId Int? // HO "Category" (HO, BALCO, HILTI, ...) -> Master Setup > Sites
+  locationSiteId Int? // HO "Site" (OFFICE, WORKSHOP, ...) -> Master Setup > Sites
+  paymentMode    String
+  description    String
+  remarks        String?
+  createdBy      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  book         FinCashBook         @relation(fields: [bookId], references: [id], onDelete: Restrict)
+  head         FinCashHead         @relation(fields: [headId], references: [id], onDelete: Restrict)
+  job          FinJob?             @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  po           FinPurchaseOrder?   @relation(fields: [poId], references: [id], onDelete: SetNull)
+  categorySite FinSite?            @relation("CashEntryCategory", fields: [categorySiteId], references: [id], onDelete: Restrict)
+  locationSite FinSite?            @relation("CashEntryLocation", fields: [locationSiteId], references: [id], onDelete: Restrict)
+  attachments  FinCashAttachment[]
+
+  @@index([bookId, date])
+  @@index([headId])
+  @@index([jobId])
+  @@index([poId])
+  @@index([categorySiteId])
+  @@index([locationSiteId])
+  @@map("FinCashEntry")
+}
+
+/// A supporting document (bill, receipt, photo) attached to one cash-book entry. The file is kept in the DB.
+model FinCashAttachment {
+  id         Int      @id @default(autoincrement())
+  entryId    Int
+  fileName   String
+  mimeType   String
+  size       Int
+  data       Bytes
+  uploadedBy String?
+  createdAt  DateTime @default(now())
+
+  entry FinCashEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([entryId])
+  @@map("FinCashAttachment")
+}
+
 // ── Finance – Petty Cash Reconciliation (cash count / variance) ─────
 model FinPettyCashReconciliation {
   id           Int       @id @default(autoincrement())
@@ -2367,6 +2463,7 @@ model FinPurchaseOrder {
   invoices         FinInvoice[]
   paymentAdvices   FinPaymentAdvice[]
   pettyCashes      FinPettyCash[]
+  cashEntries      FinCashEntry[]
   cashRequests     FinCashRequest[]
   expenseClaims    FinExpenseClaim[]
   clientFollowUps  FinClientFollowUp[]
@@ -2412,9 +2509,9 @@ model FinWorkOrder {
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 
-  customer FinParty   @relation(fields: [customerId], references: [id])
-  site     FinSite    @relation(fields: [siteId], references: [id])
-  invoices FinInvoice[]
+  customer  FinParty             @relation(fields: [customerId], references: [id])
+  site      FinSite              @relation(fields: [siteId], references: [id])
+  invoices  FinInvoice[]
   arRecords AccountsReceivable[]
 
   @@index([customerId])
@@ -2466,7 +2563,7 @@ model FinItemCategory {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  items FinItem[]
+  items                FinItem[]
   accountsPayableLines AccountsPayableLine[]
 
   @@map("FinItemCategory")
@@ -2490,7 +2587,7 @@ model FinItem {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
-  category FinItemCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  category             FinItemCategory?      @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   accountsPayableLines AccountsPayableLine[]
 
   @@index([name])
@@ -2525,6 +2622,7 @@ model FinJob {
   materialReturns      FinMaterialReturn[]
   scrapEntries         FinScrapEntry[]
   mootBills            FinMootBill[]
+  cashEntries          FinCashEntry[]
 
   @@index([projectId])
   @@index([parentId])
@@ -2766,25 +2864,25 @@ model FinBudgetLine {
 
 // ── Finance – Fixed Asset ───────────────────────────────────────────
 model FinAsset {
-  id                 Int      @id @default(autoincrement())
-  assetCode          String   @unique
-  name               String
-  category           String // Machinery | Office | Vehicles | IT | Land | Buildings
-  serialNo           String?
-  acquisitionDate    DateTime @db.Date
-  cost               Float    @default(0)
-  salvageValue       Float    @default(0)
-  usefulLife         Int // years
-  depreciationMethod String   @default("Straight Line") // Straight Line | Double Declining
-  siteId             Int?
-  custodian          String?
-  departmentCode     String?
-  jobCode            String? // job wise costing
-  poNo               String? // purchase order reference
-  costCenter         String? // cost center reference
-  department         String? // department wise costing
-  projectManager     String? // accountability
-  status             String   @default("Active") // Active | Disposed | Retired
+  id                     Int       @id @default(autoincrement())
+  assetCode              String    @unique
+  name                   String
+  category               String // Machinery | Office | Vehicles | IT | Land | Buildings
+  serialNo               String?
+  acquisitionDate        DateTime  @db.Date
+  cost                   Float     @default(0)
+  salvageValue           Float     @default(0)
+  usefulLife             Int // years
+  depreciationMethod     String    @default("Straight Line") // Straight Line | Double Declining
+  siteId                 Int?
+  custodian              String?
+  departmentCode         String?
+  jobCode                String? // job wise costing
+  poNo                   String? // purchase order reference
+  costCenter             String? // cost center reference
+  department             String? // department wise costing
+  projectManager         String? // accountability
+  status                 String    @default("Active") // Active | Disposed | Retired
   assetAccountCode       String    @default("1006") // GL account the asset's cost sits in
   accumulatedAccountCode String? // accumulated-depreciation account (set on first depreciation run)
   openingAccumulated     Float     @default(0) // depreciation booked before this asset was registered here
@@ -2792,8 +2890,8 @@ model FinAsset {
   disposalAmount         Float?
   disposalEntryNo        String?
   createdBy              String?
-  createdAt          DateTime @default(now())
-  updatedAt          DateTime @updatedAt
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   site              FinSite?               @relation(fields: [finSiteId], references: [id])
   depreciationLines FinAssetDepreciation[]
@@ -2807,13 +2905,13 @@ model FinAsset {
 
 // ── Finance – Fixed Asset Depreciation ───────────────────────────────
 model FinAssetDepreciation {
-  id        Int      @id @default(autoincrement())
-  assetId   Int
-  period    String // YYYY-MM for monthly records
-  amount    Float    @default(0)
-  bookValue Float    @default(0)
+  id             Int      @id @default(autoincrement())
+  assetId        Int
+  period         String // YYYY-MM for monthly records
+  amount         Float    @default(0)
+  bookValue      Float    @default(0)
   journalEntryNo String?
-  createdAt DateTime @default(now())
+  createdAt      DateTime @default(now())
 
   asset FinAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
 
@@ -2949,24 +3047,24 @@ model FinTdsDeduction {
 }
 
 model FinApprovalLog {
-  id                      Int               @id @default(autoincrement())
-  entityType              String
-  entityId                String
-  status                  String            @default("Pending") // Pending | Approved | Rejected
-  action                  String
-  makerId                 String?
-  checkerId               String?
-  comments                String?
-  createdAt               DateTime          @default(now())
-  finExpenseClaim         FinExpenseClaim?  @relation(fields: [finExpenseClaimId], references: [id])
-  finExpenseClaimId       Int?
-  finPaymentAdvice        FinPaymentAdvice? @relation(fields: [finPaymentAdviceId], references: [id])
-  finPaymentAdviceId      Int?
-  finJournalEntry         FinJournalEntry?  @relation(fields: [finJournalEntryId], references: [id])
-  finJournalEntryId       Int?
-  finPettyCash            FinPettyCash?     @relation(fields: [finPettyCashId], references: [id])
-  finPettyCashId          Int?
-  bankReconciliationStatement BankReconciliationStatement? @relation(fields: [bankReconciliationStatementId], references: [id])
+  id                            Int                          @id @default(autoincrement())
+  entityType                    String
+  entityId                      String
+  status                        String                       @default("Pending") // Pending | Approved | Rejected
+  action                        String
+  makerId                       String?
+  checkerId                     String?
+  comments                      String?
+  createdAt                     DateTime                     @default(now())
+  finExpenseClaim               FinExpenseClaim?             @relation(fields: [finExpenseClaimId], references: [id])
+  finExpenseClaimId             Int?
+  finPaymentAdvice              FinPaymentAdvice?            @relation(fields: [finPaymentAdviceId], references: [id])
+  finPaymentAdviceId            Int?
+  finJournalEntry               FinJournalEntry?             @relation(fields: [finJournalEntryId], references: [id])
+  finJournalEntryId             Int?
+  finPettyCash                  FinPettyCash?                @relation(fields: [finPettyCashId], references: [id])
+  finPettyCashId                Int?
+  bankReconciliationStatement   BankReconciliationStatement? @relation(fields: [bankReconciliationStatementId], references: [id])
   bankReconciliationStatementId Int?
 
   @@index([entityType, entityId])
@@ -3370,11 +3468,11 @@ model FinRFQ {
 }
 
 model FinRFQLineItem {
-  id          Int    @id @default(autoincrement())
-  rfqId       Int
-  description String
-  qty         Float  @default(1)
-  unit        String @default("Nos")
+  id              Int    @id @default(autoincrement())
+  rfqId           Int
+  description     String
+  qty             Float  @default(1)
+  unit            String @default("Nos")
   // Set when the RFQ is awarded: which vendor won this line and on which PO.
   // Line-wise awards can give different lines to different vendors.
   awardedVendorId Int?
@@ -3807,8 +3905,8 @@ model FinMootBill {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
-  job       FinJob?             @relation(fields: [jobId], references: [id], onDelete: SetNull)
-  po        FinPurchaseOrder?   @relation(fields: [poId], references: [id], onDelete: SetNull)
+  job FinJob?           @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  po  FinPurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
 
   @@index([poId])
   @@index([jobCode])
@@ -4050,12 +4148,12 @@ model FinStoreIssue {
 }
 
 model FinStoreIssueLine {
-  id              Int    @id @default(autoincrement())
+  id              Int   @id @default(autoincrement())
   issueId         Int
   itemId          Int
-  qty             Float  @default(0)
-  rate            Float  @default(0)
-  amount          Float  @default(0)
+  qty             Float @default(0)
+  rate            Float @default(0)
+  amount          Float @default(0)
   fifoAllocations Json?
 
   issue FinStoreIssue @relation(fields: [issueId], references: [id], onDelete: Cascade)
@@ -4067,20 +4165,20 @@ model FinStoreIssueLine {
 }
 
 model FinMaterialReturn {
-  id         Int      @id @default(autoincrement())
-  returnNo   String   @unique
-  returnDate DateTime @db.Date
-  siteId     Int
-  jobId      Int?
-  returnType String   @default("Site") // Site | Supplier
-  vendorName String?
+  id            Int      @id @default(autoincrement())
+  returnNo      String   @unique
+  returnDate    DateTime @db.Date
+  siteId        Int
+  jobId         Int?
+  returnType    String   @default("Site") // Site | Supplier
+  vendorName    String?
   supplierDocNo String?
-  authorizedBy String?
-  returnedBy String?
-  receivedBy String?
-  remarks    String?
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  authorizedBy  String?
+  returnedBy    String?
+  receivedBy    String?
+  remarks       String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   site  FinSite                 @relation(fields: [siteId], references: [id])
   job   FinJob?                 @relation(fields: [jobId], references: [id], onDelete: SetNull)
@@ -4097,7 +4195,7 @@ model FinMaterialReturnLine {
   itemId          Int
   qty             Float   @default(0)
   condition       String  @default("Good") // Good | Damaged
-  remarks          String?
+  remarks         String?
   fifoAllocations Json?
 
   return FinMaterialReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
@@ -4109,15 +4207,15 @@ model FinMaterialReturnLine {
 }
 
 model FinStoreRoutineCheck {
-  id           Int      @id @default(autoincrement())
-  siteId       Int
-  routineDate  DateTime @db.Date
-  routineType  String
-  completedBy  String
-  checks       Json
-  notes        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id          Int      @id @default(autoincrement())
+  siteId      Int
+  routineDate DateTime @db.Date
+  routineType String
+  completedBy String
+  checks      Json
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   site FinSite @relation(fields: [siteId], references: [id])
 
@@ -4127,16 +4225,16 @@ model FinStoreRoutineCheck {
 }
 
 model FinTool {
-  id        Int      @id @default(autoincrement())
-  toolCode  String   @unique
-  name      String
-  category  String? // Grinding Machine | Welding Machine | Chain Pulley Block | Sling | Measuring Tool | Other
-  siteId    Int
-  status    String   @default("Available") // Available | Issued | Under Repair | Lost
+  id                 Int       @id @default(autoincrement())
+  toolCode           String    @unique
+  name               String
+  category           String? // Grinding Machine | Welding Machine | Chain Pulley Block | Sling | Measuring Tool | Other
+  siteId             Int
+  status             String    @default("Available") // Available | Issued | Under Repair | Lost
   calibrationDueDate DateTime? @db.Date
-  remarks   String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  remarks            String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   site FinSite           @relation(fields: [siteId], references: [id])
   logs FinToolIssueLog[]

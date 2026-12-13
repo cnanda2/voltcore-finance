@@ -1,15 +1,19 @@
 'use client';
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { MapPin, Plus, Pencil, Trash2, Loader2, Download, Upload, AlertTriangle, LayoutDashboard, BookOpen, Wallet, Eye } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction, AlertDialogCancel } from '@/components/ui/alert-dialog';
-import { useTableControls, SearchInput, PaginationBar } from './_table-controls';
+import { useTableControls, SearchInput, PaginationBar, ColumnMenuTh } from './_table-controls';
 import { getCurrentUserEmail } from '@/lib/current-user';
-import { EXPENSE_HEADS, PAYMENT_MODES, RECEIVED, SPENT, RECEIPT_HEAD } from '@/lib/site-petty-cash';
-import { parseExcelFile, generateExcelFile, ExcelRow } from '@/lib/site-petty-cash-excel';
+import { EXPENSE_HEADS, PAYMENT_MODES, RECEIVED, SPENT, RECEIPT_HEAD, validateSiteForm, type SiteField } from '@/lib/site-petty-cash';
+import { firstInvalid, type FieldErrors } from '@/lib/field-rules';
+import { FieldError, fieldBorderError } from '@/components/ui/field-error';
+import { generateExcelFile } from '@/lib/site-petty-cash-excel';
+import SitePettyCashImport from './fin-site-petty-cash-import';
+import PettyCashAnalytics, { type CashRow, type Breakdown } from './petty-cash-analytics';
+import { CashAttachmentsField, uploadCashAttachments } from './cash-attachments-field';
 
 /**
  * Site Petty Cash — each site's cash book: money received at the site and
@@ -20,7 +24,7 @@ import { parseExcelFile, generateExcelFile, ExcelRow } from '@/lib/site-petty-ca
  */
 
 interface Site { id: number; siteCode: string; name: string }
-interface Job { id: number; jobCode: string; siteId: number; description?: string | null }
+interface Job { id: number; jobCode: string; siteId: number; description?: string | null; site?: { siteCode: string; name: string } | null; po?: { poNo: string } | null }
 interface Entry {
   id: number; voucherNo: string; date: string; type: string; category: string | null; amount: number; paymentMode: string | null;
   description: string; siteId: number | null; jobCode: string | null; referenceNo: string | null; remarks: string | null;
@@ -28,32 +32,19 @@ interface Entry {
 }
 interface FormState { id?: number; siteId: string; date: string; type: string; category: string; jobCode: string; referenceNo: string; paymentMode: string; amount: string; description: string; remarks: string }
 
-// Chart series colours, stepped separately for each theme (validated for colour-blind separation).
-const SERIES = { light: { in: '#257de0', out: '#f47230' }, dark: { in: '#338ced', out: '#e76624' } };
 const ALL = 'all';
+type ColKey = 'type' | 'head' | 'job' | 'po' | 'site' | 'details' | 'mode';
+const NO_COL_FILTER: Record<ColKey, string[]> = { type: [], head: [], job: [], po: [], site: [], details: [], mode: [] };
+const BLANK = '(Blank)';
+/** Order the fields appear in the entry form: a failed save focuses the first of these that is wrong. */
+const SITE_FIELD_ORDER: SiteField[] = ['siteId', 'date', 'category', 'jobCode', 'referenceNo', 'paymentMode', 'amount', 'description', 'remarks'];
 
 const inr = (n: number) => '₹' + (n ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
 const day = (v: string) => String(v).slice(0, 10);
-const monthKey = (v: string) => String(v).slice(0, 7);
-const monthLabel = (k: string) => new Date(`${k}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 const todayStr = () => new Date().toLocaleDateString('en-CA');
 const signed = (e: Entry) => (e.type === RECEIVED ? e.amount : -e.amount);
 const blankForm = (siteId: string): FormState => ({ siteId, date: todayStr(), type: SPENT, category: '', jobCode: '', referenceNo: '', paymentMode: 'Cash', amount: '', description: '', remarks: '' });
 
-// Helper functions for period filtering
-const getWeekKey = (dateStr: string) => {
-  const d = new Date(dateStr);
-  const start = new Date(d);
-  start.setDate(d.getDate() - d.getDay());
-  return start.toISOString().slice(0, 10);
-};
-const getYearKey = (dateStr: string) => String(dateStr).slice(0, 4);
-const getWeekLabel = (weekStart: string) => {
-  const start = new Date(weekStart);
-  const end = new Date(start);
-  end.setDate(start.getDate() + 6);
-  return `${start.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })} - ${end.toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}`;
-};
 const isInDateRange = (dateStr: string, start: string, end: string) => {
   const d = new Date(dateStr).getTime();
   const s = new Date(start).getTime();
@@ -82,67 +73,30 @@ function Tile({ label, value, tone, note }: { label: string; value: string; tone
   );
 }
 
-/** One-hue share bars with the value written beside each bar. */
-function ShareBars({ rows, color, empty }: { rows: { label: string; sub?: string; value: number }[]; color: string; empty: string }) {
-  const total = rows.reduce((t, r) => t + r.value, 0);
-  const max = Math.max(...rows.map(r => r.value), 1);
-  if (!rows.length) return <div className="py-8 text-center text-[11px] text-[#5a6878]">{empty}</div>;
-  return (
-    <div className="space-y-2 p-4">
-      {rows.map(r => (
-        <div key={r.label} title={`${r.label}: ${inr(r.value)} (${total ? Math.round((r.value / total) * 100) : 0}%)`}>
-          <div className="mb-0.5 flex justify-between gap-3 text-[11px]">
-            <span className="truncate text-[#e2e8f0]">{r.label}{r.sub && <span className="ml-1.5 text-[#5a6878]">{r.sub}</span>}</span>
-            <span className="whitespace-nowrap font-mono text-[#8899aa]">{inr(r.value)} · {total ? Math.round((r.value / total) * 100) : 0}%</span>
-          </div>
-          <div className="h-2 rounded-full bg-[#252e3a]/50"><div className="h-2 rounded-r-[4px]" style={{ width: `${(r.value / max) * 100}%`, background: color }} /></div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function ChartTip({ active, payload, label }: any) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-lg border border-[#252e3a] bg-[#0f1318] px-3 py-2 text-[11px] shadow-lg">
-      <div className="mb-1 font-semibold text-[#e2e8f0]">{label}</div>
-      {payload.map((p: any) => (
-        <div key={p.dataKey} className="flex items-center gap-2 text-[#8899aa]">
-          <span className="inline-block h-2 w-2 rounded-sm" style={{ background: p.color }} />{p.name}: <span className="font-mono text-[#e2e8f0]">{inr(p.value)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export default function FinSitePettyCash() {
   const { resolvedTheme } = useTheme();
-  const colors = resolvedTheme === 'light' ? SERIES.light : SERIES.dark;
   const [entries, setEntries] = useState<Entry[]>([]);
   const [sites, setSites] = useState<Site[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<'dashboard' | 'book'>('dashboard');
   const [siteFilter, setSiteFilter] = useState(ALL);
-  const [periodType, setPeriodType] = useState<'month' | 'week' | 'year' | 'custom'>('month');
-  const [monthFilter, setMonthFilter] = useState(ALL);
-  const [weekFilter, setWeekFilter] = useState(ALL);
-  const [yearFilter, setYearFilter] = useState(ALL);
+  const [periodMode, setPeriodMode] = useState<'all' | 'custom'>('all');
+  const [groupBy, setGroupBy] = useState<'week' | 'month' | 'year'>('month');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [form, setForm] = useState<FormState | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [colFilter, setColFilter] = useState<Record<ColKey, string[]>>(NO_COL_FILTER);
   const [entrySites, setEntrySites] = useState<'all' | string[]>([]);
   const [importMode, setImportMode] = useState(false);
-  const [importTab, setImportTab] = useState<'upload' | 'map' | 'preview' | 'status'>('upload');
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importData, setImportData] = useState<ExcelRow[]>([]);
-  const [importBusy, setImportBusy] = useState(false);
-  const [importResult, setImportResult] = useState<{ success: number; failed: number; errors: string[] } | null>(null);
-  const [dragActive, setDragActive] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [docs, setDocs] = useState<File[]>([]); // documents picked for a new entry; uploaded once it is saved
+  const [touched, setTouched] = useState<string[]>([]); // fields the user has left; their errors show straight away
+  const [submitted, setSubmitted] = useState(false); // after a Save attempt every error shows
 
   const load = useCallback(async () => {
     try {
@@ -173,92 +127,123 @@ export default function FinSitePettyCash() {
   // A Site Manager of one site starts on that site.
   useEffect(() => { if (writableSites.length === 1 && entrySites !== 'all') setSiteFilter(String(writableSites[0].id)); }, [writableSites, entrySites]);
   const jobDesc = useMemo(() => new Map(jobs.map(j => [j.jobCode, j.description || ''])), [jobs]);
+  // Job Code → PO No. and Job Details as kept in Master Setup › Jobs (PO-wise).
+  const jobMaster = useMemo(() => new Map(jobs.map(j => [j.jobCode, { poNo: j.po?.poNo || '', details: j.description || '', siteCode: j.site?.siteCode || '' }])), [jobs]);
+  /** PO No. for an entry: the job's linked PO in Job Master, else the PO typed or imported on the entry, else NA. */
+  const poFor = (e: { jobCode: string | null; referenceNo: string | null }) => (e.jobCode && jobMaster.get(e.jobCode)?.poNo) || e.referenceNo || 'NA';
   const siteRows = useMemo(() => (siteFilter === ALL ? entries : entries.filter(e => String(e.siteId) === siteFilter)), [entries, siteFilter]);
 
-  // Generate period options based on type
-  const months = useMemo(() => [...new Set(siteRows.map(e => monthKey(e.date)))].sort().reverse(), [siteRows]);
-  useEffect(() => { if (monthFilter !== ALL && !months.includes(monthFilter)) setMonthFilter(ALL); }, [months, monthFilter]);
-
-  const weeks = useMemo(() => [...new Set(siteRows.map(e => getWeekKey(e.date)))].sort().reverse(), [siteRows]);
-  useEffect(() => { if (weekFilter !== ALL && !weeks.includes(weekFilter)) setWeekFilter(ALL); }, [weeks, weekFilter]);
-
-  const years = useMemo(() => [...new Set(siteRows.map(e => getYearKey(e.date)))].sort().reverse(), [siteRows]);
-  useEffect(() => { if (yearFilter !== ALL && !years.includes(yearFilter)) setYearFilter(ALL); }, [years, yearFilter]);
-
-  // Calculate period based on selected filter type
-  const period = useMemo(() => {
-    if (periodType === 'month') return monthFilter === ALL ? siteRows : siteRows.filter(e => monthKey(e.date) === monthFilter);
-    if (periodType === 'week') return weekFilter === ALL ? siteRows : siteRows.filter(e => getWeekKey(e.date) === weekFilter);
-    if (periodType === 'year') return yearFilter === ALL ? siteRows : siteRows.filter(e => getYearKey(e.date) === yearFilter);
-    if (periodType === 'custom') return customStart && customEnd ? siteRows.filter(e => isInDateRange(e.date, customStart, customEnd)) : siteRows;
-    return siteRows;
-  }, [siteRows, periodType, monthFilter, weekFilter, yearFilter, customStart, customEnd]);
-
-  const opening = useMemo(() => {
-    if (periodType === 'month' && monthFilter !== ALL) return siteRows.filter(e => monthKey(e.date) < monthFilter).reduce((t, e) => t + signed(e), 0);
-    if (periodType === 'week' && weekFilter !== ALL) return siteRows.filter(e => getWeekKey(e.date) < weekFilter).reduce((t, e) => t + signed(e), 0);
-    if (periodType === 'year' && yearFilter !== ALL) return siteRows.filter(e => getYearKey(e.date) < yearFilter).reduce((t, e) => t + signed(e), 0);
-    if (periodType === 'custom' && customStart) return siteRows.filter(e => new Date(e.date) < new Date(customStart)).reduce((t, e) => t + signed(e), 0);
-    return 0;
-  }, [siteRows, periodType, monthFilter, weekFilter, yearFilter, customStart]);
+  const period = useMemo(
+    () => (periodMode === 'custom' && customStart && customEnd ? siteRows.filter(e => isInDateRange(e.date, customStart, customEnd)) : siteRows),
+    [siteRows, periodMode, customStart, customEnd],
+  );
+  const opening = useMemo(
+    () => (periodMode === 'custom' && customStart ? siteRows.filter(e => new Date(e.date) < new Date(customStart)).reduce((t, e) => t + signed(e), 0) : 0),
+    [siteRows, periodMode, customStart],
+  );
   const received = period.filter(e => e.type === RECEIVED).reduce((t, e) => t + e.amount, 0);
   const spentRows = period.filter(e => e.type === SPENT);
   const spent = spentRows.reduce((t, e) => t + e.amount, 0);
   const closing = Math.round((opening + received - spent) * 100) / 100;
 
-  const monthly = useMemo(() => {
-    const m = new Map<string, { month: string; received: number; spent: number }>();
-    for (const e of siteRows) {
-      const k = monthKey(e.date);
-      const row = m.get(k) ?? { month: monthLabel(k), received: 0, spent: 0 };
-      if (e.type === RECEIVED) row.received += e.amount; else row.spent += e.amount;
-      m.set(k, row);
-    }
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => v);
-  }, [siteRows]);
+  // The period's entries in the shape the analytics dashboard reads.
+  const multiSiteRows = new Set(period.map(e => e.siteId)).size > 1;
+  const cashRows = useMemo<CashRow[]>(() => period.map(e => ({
+    id: e.id, date: e.date, voucher: e.voucherNo,
+    received: e.type === RECEIVED ? e.amount : 0, spent: e.type === SPENT ? e.amount : 0, balance: e.balance,
+    book: multiSiteRows ? e.site?.siteCode || '' : '', head: e.category || '', mode: e.paymentMode || '', description: e.description,
+    meta: { job: e.jobCode || '', po: e.jobCode || e.referenceNo ? poFor(e) : '', site: e.site?.siteCode || '' },
+  })), [period, multiSiteRows, jobMaster]);
+  const breakdowns: Breakdown[] = [
+    { title: 'Spend by job code', of: r => r.meta.job || 'No job', sub: code => jobDesc.get(code) || undefined, hint: 'Job Master' },
+    { title: 'Spend by PO / WO', of: r => r.meta.po || 'No PO', empty: 'No PO-tagged spending' },
+    ...(multiSiteRows ? [{ title: 'Spend by site', of: (r: CashRow) => r.meta.site || 'No site', sub: (code: string) => sites.find(s => s.siteCode === code)?.name }] : []),
+    { title: 'Advances by person', of: r => (r.head === 'Advance' ? r.description.trim().toUpperCase() : ''), limit: 10, empty: 'No advances in this period' },
+  ];
 
-  const groupSpend = (key: (e: Entry) => string, rows = spentRows) => {
-    const m = new Map<string, number>();
-    for (const e of rows) m.set(key(e), (m.get(key(e)) ?? 0) + e.amount);
-    return [...m.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
+  // Cash-book column filters (on top of the site / period filters and the search box).
+  const colValue = (e: Entry, k: ColKey) => (k === 'type' ? (e.type === RECEIVED ? 'Received' : 'Spent') : k === 'head' ? e.category || '' : k === 'job' ? e.jobCode || '' : k === 'po' ? (e.jobCode || e.referenceNo ? poFor(e) : '') : k === 'site' ? e.site?.siteCode || '' : k === 'details' ? (e.jobCode && jobDesc.get(e.jobCode)) || '' : e.paymentMode || '') || BLANK;
+  const colOptions = useMemo(() => Object.fromEntries((Object.keys(NO_COL_FILTER) as ColKey[]).map(k => [k, [...new Set(period.map(e => colValue(e, k)))].sort((a, b) => (a === BLANK ? 1 : b === BLANK ? -1 : a.localeCompare(b)))])) as Record<ColKey, string[]>, [period, jobMaster, jobDesc]);
+  const bookRows = useMemo(() => period.filter(e => (Object.keys(colFilter) as ColKey[]).every(k => !colFilter[k].length || colFilter[k].includes(colValue(e, k)))), [period, colFilter, jobMaster, jobDesc]);
+  const colFiltered = Object.values(colFilter).some(v => v.length > 0);
+  const setCol = (k: ColKey) => (values: string[]) => setColFilter(f => ({ ...f, [k]: values }));
+  const tc = useTableControls(bookRows, e => `${e.voucherNo} ${e.description} ${e.category ?? ''} ${e.jobCode ?? ''} ${e.referenceNo ?? ''} ${e.remarks ?? ''} ${e.paymentMode ?? ''}`, 25);
+
+  // Field rules run on every change; a field's message shows once it was left or Save was pressed.
+  const errors: FieldErrors<SiteField> = useMemo(() => (form ? validateSiteForm(form, jobs) : {}), [form, jobs]);
+  const showErr = (f: SiteField) => ((submitted || touched.includes(f)) ? errors[f] : undefined);
+  const touch = (f: string) => setTouched(t => (t.includes(f) ? t : [...t, f]));
+  const resetValidation = () => { setTouched([]); setSubmitted(false); };
+
+  const openCreate = () => {
+    setDocs([]);
+    resetValidation();
+    setForm(blankForm(writableSites.some(s => String(s.id) === siteFilter) ? siteFilter : writableSites.length === 1 ? String(writableSites[0].id) : ''));
   };
-  const byHead = groupSpend(e => e.category || 'Uncategorised');
-  const byJob = groupSpend(e => e.jobCode || 'No job').map(r => ({ ...r, sub: jobDesc.get(r.label) || undefined }));
-  const byPerson = groupSpend(e => e.description.trim().toUpperCase(), spentRows.filter(e => e.category === 'Advance')).slice(0, 10);
-  const modes = PAYMENT_MODES.map(mode => {
-    const rows = period.filter(e => e.paymentMode === mode);
-    return { mode, received: rows.filter(e => e.type === RECEIVED).reduce((t, e) => t + e.amount, 0), spent: rows.filter(e => e.type === SPENT).reduce((t, e) => t + e.amount, 0), count: rows.length };
-  }).filter(m => m.count > 0);
-
-  // Days in the period that ended with a site's cash in hand below zero.
-  const shortDays = useMemo(() => {
-    const lastOfDay = new Map<string, Entry>();
-    for (const e of period) lastOfDay.set(`${e.siteId}|${day(e.date)}`, e); // entries arrive in balance order
-    return [...lastOfDay.values()].filter(e => e.balance < 0).sort((a, b) => a.balance - b.balance);
-  }, [period]);
-
-  const tc = useTableControls(period, e => `${e.voucherNo} ${e.description} ${e.category ?? ''} ${e.jobCode ?? ''} ${e.referenceNo ?? ''} ${e.remarks ?? ''} ${e.paymentMode ?? ''}`, 25);
-
-  const openCreate = () => setForm(blankForm(writableSites.some(s => String(s.id) === siteFilter) ? siteFilter : writableSites.length === 1 ? String(writableSites[0].id) : ''));
-  const openEdit = (e: Entry) => setForm({
+  const openEdit = (e: Entry) => { setDocs([]); resetValidation(); setForm({
     id: e.id, siteId: String(e.siteId ?? ''), date: day(e.date), type: e.type, category: e.type === SPENT ? e.category || '' : '', jobCode: e.jobCode || '',
     referenceNo: e.referenceNo || '', paymentMode: e.paymentMode || 'Cash', amount: String(e.amount), description: e.description, remarks: e.remarks || '',
-  });
+  }); };
 
   const save = async () => {
     if (!form) return;
+    setSubmitted(true);
+    const bad = firstInvalid(errors, SITE_FIELD_ORDER);
+    if (bad) {
+      toast.error('Check the highlighted fields');
+      document.querySelector<HTMLElement>(`[data-field="${bad}"]`)?.focus();
+      return;
+    }
     setBusy(true);
     try {
-      const body = { ...form, siteId: Number(form.siteId), amount: Number(form.amount), category: form.type === RECEIVED ? RECEIPT_HEAD : form.category };
+      const body = {
+        ...form, siteId: Number(form.siteId), amount: Number(form.amount), category: form.type === RECEIVED ? RECEIPT_HEAD : form.category,
+        referenceNo: (form.jobCode && jobMaster.get(form.jobCode)?.poNo) || form.referenceNo,
+      };
       const res = await api(form.id ? 'PUT' : 'POST', body);
+      const entryId: number | undefined = form.id ?? res.data?.id;
+      const failed = !form.id && docs.length && entryId ? await uploadCashAttachments(entryId, docs) : 0;
       toast.success(form.id ? 'Entry updated' : `Entry ${res.data?.voucherNo} saved`);
+      if (failed) toast.error(`${failed} document${failed === 1 ? '' : 's'} could not be attached — add them from Edit`);
       if (res.warning) toast.warning(res.warning);
       setForm(null);
+      setDocs([]);
       await load();
     } catch (e: any) {
       toast.error(e.message);
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Only rows this user may change can be selected; the selection follows the current filters and search.
+  const selectable = tc.filtered.filter(e => canWrite(e.site?.siteCode));
+  const chosen = selectable.filter(e => selected.has(e.id));
+  const allChosen = selectable.length > 0 && chosen.length === selectable.length;
+  const toggle = (id: number) => setSelected(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  const toggleAll = () => setSelected(allChosen ? new Set() : new Set(selectable.map(e => e.id)));
+
+  const removeSelected = async () => {
+    const ids = chosen.map(e => e.id);
+    if (!ids.length) return;
+    setBulkBusy(true);
+    let deleted = 0;
+    const errors: string[] = [];
+    try {
+      for (let i = 0; i < ids.length; i += 500) {
+        const res = await api('DELETE', undefined, `?ids=${ids.slice(i, i + 500).join(',')}`);
+        deleted += res.deleted;
+        for (const r of res.results as { id: number; ok: boolean; error?: string }[]) if (!r.ok) errors.push(r.error || 'Not deleted');
+      }
+    } catch (e: any) {
+      errors.push(e.message);
+    } finally {
+      if (deleted) toast.success(`Deleted ${deleted} entr${deleted === 1 ? 'y' : 'ies'}`);
+      if (errors.length) toast.error(`${errors.length} not deleted: ${[...new Set(errors)].join('; ')}`);
+      setSelected(new Set());
+      setBulkConfirm(false);
+      setBulkBusy(false);
+      await load();
     }
   };
 
@@ -277,16 +262,16 @@ export default function FinSitePettyCash() {
   const exportExcel = async () => {
     if (!period.length) { toast.error('Nothing to export for this selection'); return; }
     try {
-      const filename = `site-petty-cash-${siteFilter === ALL ? 'all-sites' : sites.find(s => String(s.id) === siteFilter)?.siteCode}-${monthFilter}.xlsx`;
+      const filename = `site-petty-cash-${siteFilter === ALL ? 'all-sites' : sites.find(s => String(s.id) === siteFilter)?.siteCode}-${periodMode === 'custom' && customStart && customEnd ? `${customStart}_to_${customEnd}` : 'all-time'}.xlsx`;
       await generateExcelFile(
         period.map(e => ({
           date: day(e.date),
           voucherNo: e.voucherNo,
-          siteCode: e.site?.siteCode,
+          siteCode: e.site?.siteCode ?? undefined,
           category: e.category ?? undefined,
           jobCode: e.jobCode ?? undefined,
           jobDescription: e.jobCode ? jobDesc.get(e.jobCode) : undefined,
-          referenceNo: e.referenceNo ?? undefined,
+          referenceNo: poFor(e),
           paymentMode: e.paymentMode ?? undefined,
           description: e.description,
           received: e.type === RECEIVED ? e.amount : undefined,
@@ -302,133 +287,6 @@ export default function FinSitePettyCash() {
     }
   };
 
-  const downloadTemplate = async () => {
-    try {
-      const filename = `site-petty-cash-import-template.xlsx`;
-      await generateExcelFile(
-        [
-          {
-            date: '2026-12-10',
-            voucherNo: 'Template',
-            siteCode: 'SITE-004',
-            category: 'Fuel Expenses',
-            jobCode: 'JOB-001',
-            referenceNo: 'NA',
-            paymentMode: 'Cash',
-            description: 'Replace with your data',
-            received: undefined,
-            spent: 1000,
-            balance: 0,
-            remarks: 'Example row',
-          },
-        ],
-        filename
-      );
-      toast.success('Template downloaded');
-    } catch (e: any) {
-      toast.error('Failed to download template');
-    }
-  };
-
-  const handleFileSelect = async (file: File) => {
-    if (!file) return;
-    setImportFile(file);
-    try {
-      const rows = await parseExcelFile(file);
-      setImportData(rows);
-      setImportTab('preview');
-      toast.success(`Parsed ${rows.length} rows`);
-    } catch (e: any) {
-      toast.error('Failed to parse file: ' + (e.message || 'Unknown error'));
-    }
-  };
-
-  const handleDrag = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.type === 'dragenter' || e.type === 'dragover') {
-      setDragActive(true);
-    } else if (e.type === 'dragleave') {
-      setDragActive(false);
-    }
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) handleFileSelect(file);
-  };
-
-  const confirmImport = async () => {
-    if (!importData.length) {
-      toast.error('No data to import');
-      return;
-    }
-    setImportBusy(true);
-    try {
-      const errors: string[] = [];
-      let success = 0;
-      const siteMap = new Map(sites.map(s => [s.siteCode.toLowerCase(), s.id]));
-
-      for (let i = 0; i < importData.length; i++) {
-        const row = importData[i];
-        try {
-          const siteId = row.site ? siteMap.get(row.site.toLowerCase()) : undefined;
-          if (!siteId) {
-            errors.push(`Row ${i + 2}: Site "${row.site}" not found`);
-            continue;
-          }
-
-          const hasReceived = row.received && Number(row.received) > 0;
-          const hasSpent = row.spent && Number(row.spent) > 0;
-          if (!hasReceived && !hasSpent) {
-            errors.push(`Row ${i + 2}: Either received or spent amount is required`);
-            continue;
-          }
-          const type = hasReceived ? RECEIVED : SPENT;
-          const amount = hasReceived ? row.received : row.spent;
-
-          const res = await api('POST', {
-            siteId,
-            date: row.date,
-            type,
-            category: type === SPENT ? row.head : undefined,
-            amount,
-            paymentMode: row.mode || 'Cash',
-            description: row.description,
-            jobCode: row.job,
-            referenceNo: row.poWoNo,
-            remarks: row.remarks,
-          });
-
-          if (res.success) {
-            success++;
-          } else {
-            errors.push(`Row ${i + 2}: ${res.error || 'Failed to create entry'}`);
-          }
-        } catch (e: any) {
-          errors.push(`Row ${i + 2}: ${e.message || 'Unknown error'}`);
-        }
-      }
-
-      setImportResult({ success, failed: errors.length, errors: errors.slice(0, 10) });
-      setImportTab('status');
-      if (success > 0) {
-        await load();
-        toast.success(`Imported ${success} entries`);
-      }
-      if (errors.length > 0) {
-        toast.error(`${errors.length} rows had errors`);
-      }
-    } catch (e: any) {
-      toast.error(e.message || 'Import failed');
-    } finally {
-      setImportBusy(false);
-    }
-  };
-
   if (loading) return <div className="flex h-64 items-center justify-center"><Loader2 className="animate-spin text-[#f5a623]" size={24} /></div>;
 
   const sel = 'bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none';
@@ -436,13 +294,7 @@ export default function FinSitePettyCash() {
   const lbl = 'block text-[10px] font-semibold text-[#8899aa] uppercase mb-1';
   const th = 'text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap';
   const formJobs = form ? jobs.filter(j => String(j.siteId) === form.siteId) : [];
-  const periodName = useMemo(() => {
-    if (periodType === 'month') return monthFilter === ALL ? 'All months' : monthLabel(monthFilter);
-    if (periodType === 'week') return weekFilter === ALL ? 'All weeks' : `Week of ${getWeekLabel(weekFilter)}`;
-    if (periodType === 'year') return yearFilter === ALL ? 'All years' : `Year ${yearFilter}`;
-    if (periodType === 'custom') return customStart && customEnd ? `${day(customStart)} to ${day(customEnd)}` : 'Custom range';
-    return 'All time';
-  }, [periodType, monthFilter, weekFilter, yearFilter, customStart, customEnd]);
+  const periodName = periodMode === 'custom' ? (customStart && customEnd ? `${day(customStart)} to ${day(customEnd)}` : 'Custom range') : 'All time';
   const multiSite = siteFilter === ALL && new Set(entries.map(e => e.siteId)).size > 1;
 
   return (
@@ -458,15 +310,11 @@ export default function FinSitePettyCash() {
             <option value={ALL}>All sites</option>
             {sites.map(s => <option key={s.id} value={String(s.id)}>{s.siteCode} — {s.name}</option>)}
           </select>
-          <div className="flex rounded-lg border border-[#252e3a] p-0.5">
-            {(['month', 'week', 'year', 'custom'] as const).map(pt => (
-              <button key={pt} onClick={() => { setPeriodType(pt); if (pt === 'month') setMonthFilter(ALL); else if (pt === 'week') setWeekFilter(ALL); else if (pt === 'year') setYearFilter(ALL); }} className={`rounded-md px-2 py-1 text-[10px] font-semibold capitalize ${periodType === pt ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:text-[#e2e8f0]'}`}>{pt}</button>
-            ))}
-          </div>
-          {periodType === 'month' && <select value={monthFilter} onChange={e => setMonthFilter(e.target.value)} className={sel} aria-label="Month"><option value={ALL}>All months</option>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select>}
-          {periodType === 'week' && <select value={weekFilter} onChange={e => setWeekFilter(e.target.value)} className={sel} aria-label="Week"><option value={ALL}>All weeks</option>{weeks.map(w => <option key={w} value={w}>{getWeekLabel(w)}</option>)}</select>}
-          {periodType === 'year' && <select value={yearFilter} onChange={e => setYearFilter(e.target.value)} className={sel} aria-label="Year"><option value={ALL}>All years</option>{years.map(y => <option key={y} value={y}>{y}</option>)}</select>}
-          {periodType === 'custom' && (
+          <select value={periodMode} onChange={e => setPeriodMode(e.target.value as 'all' | 'custom')} className={sel} aria-label="Period">
+            <option value="all">All time</option>
+            <option value="custom">Custom range…</option>
+          </select>
+          {periodMode === 'custom' && (
             <div className="flex gap-1">
               <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className={sel} placeholder="From" title="Start date" />
               <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className={sel} placeholder="To" title="End date" />
@@ -481,22 +329,17 @@ export default function FinSitePettyCash() {
             ? <span className="vc-badge flex items-center gap-1 bg-[#252e3a] text-[#8899aa]" title="Entries are made by the Site Manager"><Eye size={11} /> Read only</span>
             : <button onClick={openCreate} className="vc-btn-primary flex items-center gap-1.5"><Plus size={13} /> New Entry</button>}
           {!readOnly && <button onClick={() => setImportMode(true)} className="vc-btn-ghost flex items-center gap-1.5" title="Import from Excel"><Upload size={13} /> Import</button>}
-          <button onClick={exportExcel} className="vc-btn-ghost flex items-center gap-1.5"><Download size={13} /> Export</button>
-          <input ref={fileInputRef} type="file" accept=".xlsx,.xls" onChange={e => e.target.files?.[0] && handleFileSelect(e.target.files[0])} style={{ display: 'none' }} />
-        </div>
+          <button onClick={exportExcel} className="vc-btn-ghost flex items-center gap-1.5"><Download size={13} /> Export</button>        </div>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={
-          periodType === 'month' ? (monthFilter === ALL ? 'Start of the cash book' : 'Cash in hand at month start') :
-          periodType === 'week' ? (weekFilter === ALL ? 'Start of the cash book' : 'Cash in hand at week start') :
-          periodType === 'year' ? (yearFilter === ALL ? 'Start of the cash book' : 'Cash in hand at year start') :
-          periodType === 'custom' && customStart ? 'Cash in hand at period start' : 'Start of the cash book'
-        } />
-        <Tile label="Received" value={inr(received)} note={`${period.filter(e => e.type === RECEIVED).length} receipts`} />
-        <Tile label="Spent" value={inr(spent)} note={`${spentRows.length} payments`} />
-        <Tile label="Closing balance" value={inr(closing)} tone={closing < 0 ? 'bad' : undefined} note={closing < 0 ? 'Overspent — more paid out than received' : 'Cash in hand'} />
-      </div>
+      {tab === 'book' && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={periodMode === 'custom' && customStart ? 'Cash in hand at period start' : 'Start of the cash book'} />
+          <Tile label="Received" value={inr(received)} note={`${period.filter(e => e.type === RECEIVED).length} receipts`} />
+          <Tile label="Spent" value={inr(spent)} note={`${spentRows.length} payments`} />
+          <Tile label="Closing balance" value={inr(closing)} tone={closing < 0 ? 'bad' : undefined} note={closing < 0 ? 'Overspent — more paid out than received' : 'Cash in hand'} />
+        </div>
+      )}
 
       {tab === 'dashboard' && (entries.length === 0 ? (
         <div className="vc-panel flex min-h-[260px] flex-col items-center justify-center gap-2 text-[12px] text-[#5a6878]">
@@ -504,71 +347,11 @@ export default function FinSitePettyCash() {
           {readOnly ? 'No site petty cash entries yet. Site Managers record them; they will show here.' : <>No site petty cash entries yet. Use <span className="text-[#f5a623]">New Entry</span> to record money received or spent at a site.</>}
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="vc-panel lg:col-span-2">
-            <div className="vc-panel-header"><span className="text-[12px] font-semibold text-[#e2e8f0]">Received vs spent by month</span><span className="ml-auto text-[10px] text-[#5a6878]">{siteFilter === ALL ? 'All sites' : sites.find(s => String(s.id) === siteFilter)?.name}</span></div>
-            <div className="h-[260px] p-3">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={monthly} barGap={2} margin={{ top: 8, right: 8, left: 8, bottom: 0 }}>
-                  <CartesianGrid vertical={false} stroke="#252e3a" strokeOpacity={0.5} />
-                  <XAxis dataKey="month" tick={{ fill: '#8899aa', fontSize: 10 }} axisLine={{ stroke: '#252e3a' }} tickLine={false} />
-                  <YAxis tick={{ fill: '#8899aa', fontSize: 10 }} axisLine={false} tickLine={false} tickFormatter={v => `₹${Number(v) >= 1000 ? `${Math.round(Number(v) / 1000)}k` : v}`} width={48} />
-                  <Tooltip content={<ChartTip />} cursor={{ fill: '#252e3a', fillOpacity: 0.3 }} />
-                  <Legend wrapperStyle={{ fontSize: 11, color: '#8899aa' }} iconType="square" iconSize={8} />
-                  <Bar dataKey="received" name="Received" fill={colors.in} radius={[4, 4, 0, 0]} maxBarSize={28} />
-                  <Bar dataKey="spent" name="Spent" fill={colors.out} radius={[4, 4, 0, 0]} maxBarSize={28} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          <div className="vc-panel">
-            <div className="vc-panel-header"><span className="text-[12px] font-semibold text-[#e2e8f0]">Spend by expense head</span><span className="ml-auto text-[10px] text-[#5a6878]">{periodName}</span></div>
-            <ShareBars rows={byHead} color={colors.out} empty="No spending in this period" />
-          </div>
-
-          <div className="vc-panel">
-            <div className="vc-panel-header"><span className="text-[12px] font-semibold text-[#e2e8f0]">Spend by job code</span><span className="ml-auto text-[10px] text-[#5a6878]">{periodName}</span></div>
-            <ShareBars rows={byJob} color={colors.out} empty="No spending in this period" />
-          </div>
-
-          <div className="vc-panel">
-            <div className="vc-panel-header"><span className="text-[12px] font-semibold text-[#e2e8f0]">Advances by person (top 10)</span><span className="ml-auto text-[10px] text-[#5a6878]">{periodName}</span></div>
-            <ShareBars rows={byPerson} color={colors.out} empty="No advances in this period" />
-          </div>
-
-          <div className="space-y-4">
-            <div className="vc-panel">
-              <div className="vc-panel-header"><span className="text-[12px] font-semibold text-[#e2e8f0]">By payment mode</span></div>
-              <table className="w-full text-[11px]">
-                <thead><tr className="bg-[#0f1318]"><th className={th}>Mode</th><th className={`${th} text-right`}>Received</th><th className={`${th} text-right`}>Spent</th><th className={`${th} text-right`}>Entries</th></tr></thead>
-                <tbody className="divide-y divide-[#1a2028]">
-                  {modes.map(m => (
-                    <tr key={m.mode}><td className="px-3 py-2 text-[#e2e8f0]">{m.mode}</td><td className="px-3 py-2 text-right font-mono text-[#8899aa]">{inr(m.received)}</td><td className="px-3 py-2 text-right font-mono text-[#8899aa]">{inr(m.spent)}</td><td className="px-3 py-2 text-right text-[#8899aa]">{m.count}</td></tr>
-                  ))}
-                  {!modes.length && <tr><td colSpan={4} className="py-6 text-center text-[#5a6878]">No entries in this period</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <div className="vc-panel">
-              <div className="vc-panel-header">
-                <AlertTriangle size={13} className={shortDays.length ? 'text-[#ff3d3d]' : 'text-[#5a6878]'} />
-                <span className="text-[12px] font-semibold text-[#e2e8f0]">Days the cash went below zero</span>
-                <span className={`vc-badge ml-auto ${shortDays.length ? 'bg-[#ff3d3d]/15 text-[#ff3d3d]' : 'bg-[#252e3a] text-[#8899aa]'}`}>{shortDays.length}</span>
-              </div>
-              {shortDays.length ? (
-                <table className="w-full text-[11px]">
-                  <thead><tr className="bg-[#0f1318]"><th className={th}>Date</th>{multiSite && <th className={th}>Site</th>}<th className={`${th} text-right`}>Cash in hand at day end</th></tr></thead>
-                  <tbody className="divide-y divide-[#1a2028]">
-                    {shortDays.slice(0, 8).map(e => (
-                      <tr key={e.id}><td className="px-3 py-2 font-mono text-[#e2e8f0]">{day(e.date)}</td>{multiSite && <td className="px-3 py-2 text-[#8899aa]">{e.site?.siteCode}</td>}<td className="px-3 py-2 text-right font-mono text-[#ff3d3d]">{inr(e.balance)}</td></tr>
-                    ))}
-                  </tbody>
-                </table>
-              ) : <div className="py-6 text-center text-[11px] text-[#5a6878]">Cash in hand never went below zero in this period</div>}
-            </div>
-          </div>
-        </div>
+        <PettyCashAnalytics
+          rows={cashRows} opening={opening} groupBy={groupBy} onGroupBy={setGroupBy} periodName={periodName}
+          scopeName={siteFilter === ALL ? 'All sites' : sites.find(s => String(s.id) === siteFilter)?.name || 'Site'}
+          spentLabel="Spent" headLabel="Expense head" breakdowns={breakdowns} dark={resolvedTheme !== 'light'}
+        />
       ))}
 
       {tab === 'book' && (
@@ -578,25 +361,54 @@ export default function FinSitePettyCash() {
             <span className="text-[12px] font-semibold text-[#e2e8f0]">Cash Book · {periodName}</span>
             <span className="vc-badge ml-auto bg-[#252e3a] text-[#8899aa]">{tc.total}</span>
             <div className="ml-2"><SearchInput value={tc.search} onChange={tc.setSearch} placeholder="Search description, head, job..." /></div>
+            {chosen.length > 0 && (
+              <button onClick={() => setBulkConfirm(true)} className="vc-btn-danger ml-2 flex items-center gap-1.5"><Trash2 size={13} /> Delete selected ({chosen.length})</button>
+            )}
           </div>
+          {(colFiltered || tc.search || tc.sort.key) && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#252e3a] px-4 py-1.5 text-[10px] text-[#5a6878]">
+              <span>Showing {tc.total} of {period.length} entries{tc.sort.key ? ' · sorted' : ''}</span>
+              <button onClick={() => { setColFilter(NO_COL_FILTER); tc.setSearch(''); tc.setSortTo('', null, () => null); }} className="text-[11px] text-[#f5a623] hover:underline">Clear filters &amp; sort</button>
+            </div>
+          )}
           <div className="overflow-x-auto"><div className="max-h-[560px] overflow-y-auto">
             <table className="w-full min-w-max text-[11px]">
               <thead className="sticky top-0 z-10"><tr className="bg-[#0f1318]">
-                {['Date', 'Voucher', ...(multiSite ? ['Site'] : []), 'Head', 'Job Code', 'PO / WO No', 'Mode', 'Description'].map(h => <th key={h} className={th}>{h}</th>)}
-                <th className={`${th} text-right`}>Received</th><th className={`${th} text-right`}>Spent</th><th className={`${th} text-right`}>Balance</th><th className={th}>Remarks</th><th className={th}></th>
+                {!readOnly && <th className={`${th} w-8`}><input type="checkbox" aria-label="Select all entries you can change" checked={allChosen} ref={el => { if (el) el.indeterminate = chosen.length > 0 && !allChosen; }} onChange={toggleAll} disabled={!selectable.length} /></th>}
+                {([
+                  ['date', 'Date', e => e.date],
+                  ['voucher', 'Voucher', e => e.voucherNo],
+                  ['head', 'Head', e => e.category || null, 'head'],
+                  ['job', 'Job Code', e => e.jobCode || null, 'job'],
+                  ['po', 'PO No', e => (e.jobCode || e.referenceNo ? poFor(e) : null), 'po'],
+                  ['site', 'Site Code', e => e.site?.siteCode || null, 'site'],
+                  ['details', 'Job Details', e => (e.jobCode && jobDesc.get(e.jobCode)) || null, 'details'],
+                  ['mode', 'Mode', e => e.paymentMode || null, 'mode'],
+                  ['description', 'Description', e => e.description],
+                  ['received', 'Received', e => (e.type === RECEIVED ? e.amount : null), 'type', 'right'],
+                  ['spent', 'Spent', e => (e.type === SPENT ? e.amount : null), 'type', 'right'],
+                  ['balance', 'Balance', e => e.balance, undefined, 'right'],
+                  ['remarks', 'Remarks', e => e.remarks || null],
+                ] as [string, string, (e: Entry) => unknown, ColKey?, 'right'?][]).map(([key, label, accessor, fk, align]) => (
+                  <ColumnMenuTh<Entry> key={key} label={label} sortKey={key} accessor={accessor} sort={tc.sort} setSortTo={tc.setSortTo} align={align}
+                    options={fk ? colOptions[fk] : undefined} selected={fk ? colFilter[fk] : undefined} onFilter={fk ? setCol(fk) : undefined} />
+                ))}
+                <th className={th}></th>
               </tr></thead>
               <tbody className="divide-y divide-[#1a2028]">
-                {monthFilter !== ALL && !multiSite && (
-                  <tr className="bg-[#0f1318]/50"><td colSpan={9} className="px-3 py-2 font-semibold text-[#8899aa]">Opening balance</td><td className={`px-3 py-2 text-right font-mono ${opening < 0 ? 'text-[#ff3d3d]' : 'text-[#e2e8f0]'}`}>{inr(opening)}</td><td colSpan={2} /></tr>
+                {periodMode === 'custom' && customStart && !multiSite && !tc.sort.key && !colFiltered && !tc.search && (
+                  <tr className="bg-[#0f1318]/50"><td colSpan={readOnly ? 9 : 10} className="px-3 py-2 font-semibold text-[#8899aa]">Opening balance</td><td className={`px-3 py-2 text-right font-mono ${opening < 0 ? 'text-[#ff3d3d]' : 'text-[#e2e8f0]'}`}>{inr(opening)}</td><td colSpan={2} /></tr>
                 )}
                 {tc.pageItems.map(e => (
-                  <tr key={e.id} className="hover:bg-[#141920]">
+                  <tr key={e.id} className={`hover:bg-[#141920] ${selected.has(e.id) ? 'bg-[#f5a623]/5' : ''}`}>
+                    {!readOnly && <td className="px-3 py-2">{canWrite(e.site?.siteCode) && <input type="checkbox" aria-label={`Select ${e.voucherNo}`} checked={selected.has(e.id)} onChange={() => toggle(e.id)} />}</td>}
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{day(e.date)}</td>
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[#f5a623]">{e.voucherNo}</td>
-                    {multiSite && <td className="px-3 py-2 text-[#8899aa]">{e.site?.siteCode}</td>}
                     <td className="whitespace-nowrap px-3 py-2 text-[#e2e8f0]">{e.category}</td>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]" title={e.jobCode ? jobDesc.get(e.jobCode) : ''}>{e.jobCode || '—'}</td>
-                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{e.referenceNo || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{e.jobCode || '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{e.jobCode || e.referenceNo ? poFor(e) : '—'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{e.site?.siteCode || '—'}</td>
+                    <td className="max-w-[200px] truncate px-3 py-2 text-[#8899aa]" title={e.jobCode ? jobDesc.get(e.jobCode) : ''}>{(e.jobCode && jobDesc.get(e.jobCode)) || '—'}</td>
                     <td className="px-3 py-2 text-[#8899aa]">{e.paymentMode}</td>
                     <td className="max-w-[260px] truncate px-3 py-2 text-[#e2e8f0]" title={e.description}>{e.description}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#e2e8f0]">{e.type === RECEIVED ? inr(e.amount) : ''}</td>
@@ -609,14 +421,14 @@ export default function FinSitePettyCash() {
                     </div>}</td>
                   </tr>
                 ))}
-                {tc.pageItems.length === 0 && <tr><td colSpan={14} className="py-8 text-center text-[#5a6878]">{entries.length ? 'No entries match this selection' : 'No site petty cash entries yet'}</td></tr>}
+                {tc.pageItems.length === 0 && <tr><td colSpan={readOnly ? 14 : 15} className="py-8 text-center text-[#5a6878]">{entries.length ? 'No entries match this selection' : 'No site petty cash entries yet'}</td></tr>}
               </tbody>
-              {period.length > 0 && (
+              {tc.filtered.length > 0 && (
                 <tfoot><tr className="border-t border-[#252e3a] bg-[#0f1318] font-semibold">
-                  <td colSpan={multiSite ? 8 : 7} className="px-3 py-2 text-[#8899aa]">Total · {periodName}</td>
-                  <td className="px-3 py-2 text-right font-mono text-[#e2e8f0]">{inr(received)}</td>
-                  <td className="px-3 py-2 text-right font-mono text-[#e2e8f0]">{inr(spent)}</td>
-                  <td className={`px-3 py-2 text-right font-mono ${closing < 0 ? 'text-[#ff3d3d]' : 'text-[#e2e8f0]'}`}>{inr(closing)}</td>
+                  <td colSpan={readOnly ? 9 : 10} className="px-3 py-2 text-[#8899aa]">Total · {periodName}{colFiltered || tc.search ? ' · filtered' : ''}</td>
+                  <td className="px-3 py-2 text-right font-mono text-[#e2e8f0]">{inr(tc.filtered.filter(e => e.type === RECEIVED).reduce((t, e) => t + e.amount, 0))}</td>
+                  <td className="px-3 py-2 text-right font-mono text-[#e2e8f0]">{inr(tc.filtered.filter(e => e.type === SPENT).reduce((t, e) => t + e.amount, 0))}</td>
+                  <td className={`px-3 py-2 text-right font-mono ${closing < 0 && !colFiltered && !tc.search ? 'text-[#ff3d3d]' : 'text-[#e2e8f0]'}`} title={colFiltered || tc.search ? 'Closing balance applies to the whole cash book, not a filtered view' : ''}>{colFiltered || tc.search ? '—' : inr(closing)}</td>
                   <td colSpan={2} />
                 </tr></tfoot>
               )}
@@ -637,28 +449,38 @@ export default function FinSitePettyCash() {
                 ))}
               </div>
               <div><label className={lbl}>Site *</label>
-                <select value={form.siteId} onChange={e => setForm({ ...form, siteId: e.target.value, jobCode: '' })} className={inp}>
+                <select data-field="siteId" value={form.siteId} onChange={e => setForm({ ...form, siteId: e.target.value, jobCode: '' })} onBlur={() => touch('siteId')} className={`${inp} ${fieldBorderError(showErr('siteId'))}`}>
                   <option value="">Select site</option>{writableSites.map(s => <option key={s.id} value={String(s.id)}>{s.siteCode} — {s.name}</option>)}
-                </select></div>
-              <div><label className={lbl}>Date *</label><input type="date" max={todayStr()} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} className={inp} /></div>
+                </select><FieldError message={showErr('siteId')} /></div>
+              <div><label className={lbl}>Date *</label><input data-field="date" type="date" max={todayStr()} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} onBlur={() => touch('date')} className={`${inp} ${fieldBorderError(showErr('date'))}`} /><FieldError message={showErr('date')} /></div>
               {form.type === SPENT && (
                 <div><label className={lbl}>Expense head *</label>
-                  <select value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} className={inp}>
-                    <option value="">Select head</option>{EXPENSE_HEADS.map(h => <option key={h} value={h}>{h}</option>)}
-                  </select></div>
+                  <select data-field="category" value={form.category} onChange={e => setForm({ ...form, category: e.target.value })} onBlur={() => touch('category')} className={`${inp} ${fieldBorderError(showErr('category'))}`}>
+                    <option value="">Select head</option>{EXPENSE_HEADS.map((h, i) => <option key={h} value={h}>{String(i + 2).padStart(2, '0')} · {h}</option>)}
+                  </select><FieldError message={showErr('category')} /></div>
               )}
               <div><label className={lbl}>Job code {form.type === SPENT ? '*' : '(optional)'}</label>
-                <select value={form.jobCode} onChange={e => setForm({ ...form, jobCode: e.target.value })} className={inp} disabled={!form.siteId}>
+                <select data-field="jobCode" value={form.jobCode} onChange={e => { const code = e.target.value; setForm({ ...form, jobCode: code, referenceNo: (code && jobMaster.get(code)?.poNo) || (code ? '' : form.referenceNo) }); }} onBlur={() => touch('jobCode')} className={`${inp} ${fieldBorderError(showErr('jobCode'))}`} disabled={!form.siteId}>
                   <option value="">{form.siteId ? (formJobs.length ? 'Select job' : 'No jobs at this site') : 'Select a site first'}</option>
                   {formJobs.map(j => <option key={j.id} value={j.jobCode}>{j.jobCode}{j.description ? ` — ${j.description}` : ''}</option>)}
-                </select></div>
-              <div><label className={lbl}>PO / WO No</label><input value={form.referenceNo} onChange={e => setForm({ ...form, referenceNo: e.target.value })} placeholder="e.g. client work order, or NA" className={inp} /></div>
+                </select><FieldError message={showErr('jobCode')} /></div>
+              {(() => {
+                const m = form.jobCode ? jobMaster.get(form.jobCode) : undefined;
+                const site = writableSites.find(s => String(s.id) === form.siteId);
+                return <>
+                  <div><label className={lbl}>PO No {m?.poNo && <span className="normal-case text-[#5a6878]">· from Job Master</span>}</label>
+                    <input data-field="referenceNo" value={m?.poNo || form.referenceNo} readOnly={!!m?.poNo} onChange={e => setForm({ ...form, referenceNo: e.target.value })} onBlur={() => touch('referenceNo')} placeholder={form.jobCode ? 'NA — no PO linked to this job' : 'NA'} className={`${inp} ${m?.poNo ? 'opacity-70' : ''} ${fieldBorderError(showErr('referenceNo'))}`} /><FieldError message={showErr('referenceNo')} /></div>
+                  <div><label className={lbl}>Site Code</label><input value={site?.siteCode ?? ''} readOnly placeholder="From the site" className={`${inp} opacity-70`} /></div>
+                  <div className="col-span-2"><label className={lbl}>Job Details <span className="normal-case text-[#5a6878]">· from Job Master</span></label><input value={m?.details ?? ''} readOnly placeholder={form.jobCode ? 'No description in Job Master' : 'Choose a job code'} className={`${inp} opacity-70`} /></div>
+                </>;
+              })()}
               <div><label className={lbl}>Payment mode *</label>
-                <select value={form.paymentMode} onChange={e => setForm({ ...form, paymentMode: e.target.value })} className={inp}>{PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}</select></div>
-              <div><label className={lbl}>Amount (₹) *</label><input type="number" min="0" step="0.01" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} className={inp} /></div>
+                <select data-field="paymentMode" value={form.paymentMode} onChange={e => setForm({ ...form, paymentMode: e.target.value })} onBlur={() => touch('paymentMode')} className={`${inp} ${fieldBorderError(showErr('paymentMode'))}`}>{PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}</select><FieldError message={showErr('paymentMode')} /></div>
+              <div><label className={lbl}>Amount (₹) *</label><input data-field="amount" type="number" min="0" step="0.01" inputMode="decimal" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} onBlur={() => touch('amount')} className={`${inp} ${fieldBorderError(showErr('amount'))}`} /><FieldError message={showErr('amount')} /></div>
               <div className="col-span-2"><label className={lbl}>{form.type === RECEIVED ? 'Received from *' : 'Paid to / purpose *'}</label>
-                <input value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} placeholder={form.type === RECEIVED ? 'e.g. From site manager' : 'e.g. Worker name, or what was bought'} className={inp} /></div>
-              <div className="col-span-2"><label className={lbl}>Remarks</label><input value={form.remarks} onChange={e => setForm({ ...form, remarks: e.target.value })} className={inp} /></div>
+                <input data-field="description" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} onBlur={() => touch('description')} placeholder={form.type === RECEIVED ? 'e.g. From site manager' : 'e.g. Worker name, or what was bought'} className={`${inp} ${fieldBorderError(showErr('description'))}`} /><FieldError message={showErr('description')} /></div>
+              <div className="col-span-2"><label className={lbl}>Remarks</label><input data-field="remarks" value={form.remarks} onChange={e => setForm({ ...form, remarks: e.target.value })} onBlur={() => touch('remarks')} className={`${inp} ${fieldBorderError(showErr('remarks'))}`} /><FieldError message={showErr('remarks')} /></div>
+              <div className="col-span-2"><CashAttachmentsField entryId={form.id} pending={docs} onPendingChange={setDocs} /></div>
             </div>
           )}
           <DialogFooter>
@@ -667,6 +489,21 @@ export default function FinSitePettyCash() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={bulkConfirm} onOpenChange={o => { if (!o && !bulkBusy) setBulkConfirm(false); }}>
+        <AlertDialogContent className="border-[#252e3a] bg-[#161c24] text-[#e2e8f0]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {chosen.length} selected entr{chosen.length === 1 ? 'y' : 'ies'}?</AlertDialogTitle>
+            <AlertDialogDescription className="text-[#8899aa]">
+              {inr(chosen.filter(e => e.type === RECEIVED).reduce((t, e) => t + e.amount, 0))} received and {inr(chosen.filter(e => e.type === SPENT).reduce((t, e) => t + e.amount, 0))} spent, across {new Set(chosen.map(e => e.site?.siteCode)).size} site(s). Balances are recalculated without them. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="vc-btn-ghost" disabled={bulkBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={e => { e.preventDefault(); removeSelected(); }} disabled={bulkBusy} className="vc-btn-danger flex items-center gap-1.5">{bulkBusy && <Loader2 size={13} className="animate-spin" />}Delete {chosen.length}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={!!deleteTarget} onOpenChange={o => { if (!o) setDeleteTarget(null); }}>
         <AlertDialogContent className="border-[#252e3a] bg-[#161c24] text-[#e2e8f0]">
@@ -681,182 +518,7 @@ export default function FinSitePettyCash() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <Dialog open={importMode} onOpenChange={o => { if (!o) { setImportMode(false); setImportTab('upload'); setImportFile(null); setImportData([]); setImportResult(null); } }}>
-        <DialogContent aria-describedby={undefined} className="border-[#252e3a] bg-[#161c24] text-[#e2e8f0] sm:max-w-4xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <button onClick={() => setImportMode(false)} className="text-[#5a6878] hover:text-[#e2e8f0]">← Data Import</button>
-              </div>
-              <div className="flex gap-1 rounded-lg border border-[#252e3a] p-0.5">
-                {(['upload', 'preview', 'status'] as const).map(tab => (
-                  <button
-                    key={tab}
-                    onClick={() => setImportTab(tab)}
-                    disabled={tab === 'preview' && !importData.length}
-                    className={`rounded-md px-3 py-1 text-[11px] font-semibold capitalize transition ${importTab === tab ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] disabled:opacity-50'}`}
-                  >
-                    {tab === 'upload' && '📤 Upload'}{tab === 'preview' && '👁 Preview'}{tab === 'status' && '✓ Status'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </DialogHeader>
-
-          {importTab === 'upload' && (
-            <div className="grid grid-cols-3 gap-6">
-              <div className="col-span-2 space-y-6">
-                <div>
-                  <h3 className="mb-2 text-[14px] font-bold text-[#e2e8f0]">Import Excel Spreadsheet</h3>
-                  <p className="text-[12px] text-[#8899aa]">Upload your Petty Cash data to begin the automated import process. We support .xlsx and .csv formats.</p>
-                </div>
-
-                <div
-                  onDragEnter={handleDrag}
-                  onDragLeave={handleDrag}
-                  onDragOver={handleDrag}
-                  onDrop={handleDrop}
-                  className={`rounded-lg border-2 border-dashed p-12 text-center transition ${dragActive ? 'border-[#f5a623] bg-[#f5a623]/5' : 'border-[#252e3a] hover:border-[#f5a623]/50'}`}
-                >
-                  <div className="mb-3 text-[32px]">📄</div>
-                  <div className="mb-1 text-[14px] font-semibold text-[#e2e8f0]">Drag and drop file here</div>
-                  <div className="mb-4 text-[12px] text-[#8899aa]">or click to browse from your computer</div>
-                  <button
-                    onClick={() => fileInputRef.current?.click()}
-                    className="vc-btn-primary rounded-lg px-6 py-2.5 text-[12px] font-semibold"
-                  >
-                    📁 Select File
-                  </button>
-                </div>
-
-                {importFile && (
-                  <div className="rounded-lg bg-[#0f1318] p-3">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#8899aa]">Selected File</div>
-                    <div className="mt-2 flex items-center justify-between">
-                      <div className="text-[12px] text-[#e2e8f0]">{importFile.name}</div>
-                      <button onClick={() => { setImportFile(null); setImportData([]); }} className="text-[11px] text-[#ff3d3d] hover:underline">Remove</button>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="rounded-lg border border-[#252e3a] bg-[#0f1318] p-4">
-                <div className="mb-3 text-[12px] font-bold text-[#e2e8f0]">📋 Setup Guide</div>
-                <div className="space-y-2.5 text-[11px] text-[#8899aa]">
-                  <div>
-                    <div className="mb-1 text-[#00d4ff]">✓ Download Template</div>
-                    <p>Get a sample file with correct column structure</p>
-                  </div>
-                  <div>
-                    <div className="mb-1 text-[#00d4ff]">✓ Required Fields</div>
-                    <p>Date, Site Code, Description, and Amount (Received or Spent)</p>
-                  </div>
-                  <div>
-                    <div className="mb-1 text-[#00d4ff]">✓ Expense Head</div>
-                    <p>Required for Debit (spent) entries only</p>
-                  </div>
-                  <div>
-                    <div className="mb-1 text-[#00d4ff]">✓ Job Code</div>
-                    <p>Must belong to the specified site</p>
-                  </div>
-                </div>
-                <button
-                  onClick={downloadTemplate}
-                  className="mt-4 w-full rounded-lg border border-[#252e3a] px-3 py-2.5 text-[11px] font-semibold text-[#00d4ff] hover:bg-[#00d4ff]/10 transition"
-                >
-                  📥 Download Template
-                </button>
-              </div>
-            </div>
-          )}
-
-          {importTab === 'preview' && (
-            <div className="space-y-3">
-              <div>
-                <h3 className="mb-2 text-[14px] font-bold text-[#e2e8f0]">Preview Imported Data</h3>
-                <p className="text-[12px] text-[#8899aa]">Review your data before importing. {importData.length} rows will be imported.</p>
-              </div>
-              <div className="max-h-[400px] overflow-x-auto rounded-lg border border-[#252e3a]">
-                <table className="w-full text-[10px]">
-                  <thead className="bg-[#0f1318] sticky top-0">
-                    <tr>
-                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Date</th>
-                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Site</th>
-                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Description</th>
-                      <th className="border-b border-[#252e3a] px-2 py-2 text-left text-[#8899aa]">Head</th>
-                      <th className="border-b border-[#252e3a] px-2 py-2 text-right text-[#8899aa]">Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {importData.slice(0, 20).map((row, i) => (
-                      <tr key={i} className="border-b border-[#252e3a] hover:bg-[#0f1318]/50">
-                        <td className="px-2 py-1.5 text-[#8899aa]">{row.date}</td>
-                        <td className="px-2 py-1.5 text-[#e2e8f0]">{row.site}</td>
-                        <td className="px-2 py-1.5 text-[#e2e8f0] max-w-[150px] truncate">{row.description}</td>
-                        <td className="px-2 py-1.5 text-[#8899aa]">{row.head || '—'}</td>
-                        <td className="px-2 py-1.5 text-right font-mono text-[#e2e8f0]">
-                          {row.received ? `₹${Number(row.received).toLocaleString('en-IN')}` : row.spent ? `-₹${Number(row.spent).toLocaleString('en-IN')}` : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {importData.length > 20 && <p className="text-[11px] text-[#8899aa]">... and {importData.length - 20} more rows</p>}
-            </div>
-          )}
-
-          {importTab === 'status' && importResult && (
-            <div className="space-y-4">
-              <div>
-                <h3 className="mb-2 text-[14px] font-bold text-[#e2e8f0]">Import Results</h3>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-lg bg-[#0f1318] p-4 text-center">
-                  <div className="text-[32px] font-bold text-[#00d4ff]">{importResult.success}</div>
-                  <div className="mt-1 text-[11px] text-[#8899aa] uppercase tracking-wider">Successfully Imported</div>
-                </div>
-                <div className="rounded-lg bg-[#0f1318] p-4 text-center">
-                  <div className="text-[32px] font-bold text-[#ff3d3d]">{importResult.failed}</div>
-                  <div className="mt-1 text-[11px] text-[#8899aa] uppercase tracking-wider">Failed Rows</div>
-                </div>
-              </div>
-              {importResult.errors.length > 0 && (
-                <div className="rounded-lg border border-[#ff3d3d]/30 bg-[#ff3d3d]/5 p-3">
-                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#ff3d3d]">❌ Errors</div>
-                  <div className="max-h-[300px] space-y-1 overflow-y-auto text-[10px] text-[#ff3d3d]">
-                    {importResult.errors.map((err, i) => (
-                      <div key={i}>• {err}</div>
-                    ))}
-                    {importResult.failed > 10 && <div className="mt-2 text-[#8899aa]">... and {importResult.failed - 10} more errors</div>}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          <DialogFooter className="mt-6 border-t border-[#252e3a] pt-4">
-            {importTab === 'upload' && (
-              <>
-                <button onClick={() => setImportMode(false)} className="vc-btn-ghost">Cancel</button>
-                <button onClick={() => importData.length > 0 && setImportTab('preview')} disabled={!importData.length} className="vc-btn-primary disabled:opacity-50">Next</button>
-              </>
-            )}
-            {importTab === 'preview' && (
-              <>
-                <button onClick={() => setImportTab('upload')} className="vc-btn-ghost">Back</button>
-                <button onClick={confirmImport} disabled={importBusy} className="vc-btn-primary flex items-center gap-1.5 disabled:opacity-50">
-                  {importBusy && <Loader2 size={12} className="animate-spin" />}
-                  {importBusy ? 'Importing...' : 'Import'}
-                </button>
-              </>
-            )}
-            {importTab === 'status' && (
-              <button onClick={() => setImportMode(false)} className="vc-btn-primary">Done</button>
-            )}
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <SitePettyCashImport open={importMode} onClose={() => setImportMode(false)} sites={writableSites} jobs={jobs} onImported={load} onJobsChanged={load} allSites={entrySites === 'all'} />
     </div>
   );
 }

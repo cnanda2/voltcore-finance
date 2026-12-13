@@ -1,6 +1,7 @@
 'use client';
 import { useState, useMemo, useCallback } from 'react';
-import { Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react';
+import { Search, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronUp, ChevronDown, ChevronsUpDown, Filter, ArrowUpNarrowWide, ArrowDownWideNarrow, X } from 'lucide-react';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 export const PAGE_SIZES = [10, 25, 50, 100];
 
@@ -58,6 +59,11 @@ export function useTableControls<T>(
     });
   }, []);
 
+  /** Set an explicit sort direction (or clear it with `null`) — used by column menus. */
+  const setSortTo = useCallback((key: string, dir: 'asc' | 'desc' | null, accessor: (r: T) => unknown) => {
+    setSort(dir ? { key, dir, accessor } : { key: null, dir: 'asc' });
+  }, []);
+
   const total = sorted.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
@@ -73,7 +79,84 @@ export function useTableControls<T>(
   const setSearch = (v: string) => { setSearchState(v); setPageState(1); };
   const setPageSize = (n: number) => { setPageSizeState(n); setPageState(1); };
 
-  return { search, setSearch, page: currentPage, setPage: setPageState, pageSize, setPageSize, filtered, pageItems, total, totalPages, from, to, sort, toggleSort };
+  return { search, setSearch, page: currentPage, setPage: setPageState, pageSize, setPageSize, filtered, pageItems, total, totalPages, from, to, sort, toggleSort, setSortTo };
+}
+
+/**
+ * Excel-style column header: clicking it opens a menu to sort the column
+ * ascending/descending and, when `options` are given, to filter it by
+ * ticking the values to show. `selected` empty means "no filter".
+ */
+export function ColumnMenuTh<T>({ label, sortKey, accessor, sort, setSortTo, options, selected = [], onFilter, className = '', align = 'left' }: {
+  label: string;
+  sortKey: string;
+  accessor: (r: T) => unknown;
+  sort: SortState<T>;
+  setSortTo: (key: string, dir: 'asc' | 'desc' | null, accessor: (r: T) => unknown) => void;
+  options?: string[];
+  selected?: string[];
+  onFilter?: (values: string[]) => void;
+  className?: string;
+  align?: 'left' | 'right';
+}) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const active = sort.key === sortKey;
+  const filtering = selected.length > 0;
+  const shown = (options ?? []).filter(o => o.toLowerCase().includes(q.trim().toLowerCase()));
+  const isOn = (v: string) => !filtering || selected.includes(v);
+  const apply = (next: string[]) => onFilter?.(next.length === (options ?? []).length ? [] : next);
+  const toggle = (v: string) => {
+    const base = filtering ? selected : (options ?? []);
+    apply(base.includes(v) ? base.filter(x => x !== v) : [...base, v]);
+  };
+  const allShownOn = shown.length > 0 && shown.every(isOn);
+  const toggleShown = () => {
+    const base = filtering ? selected : (options ?? []);
+    apply(allShownOn ? base.filter(x => !shown.includes(x)) : [...new Set([...base, ...shown])]);
+  };
+  const item = 'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] hover:bg-[#252e3a]';
+  const pick = (dir: 'asc' | 'desc' | null) => { setSortTo(sortKey, dir, accessor); setOpen(false); };
+  return (
+    <th className={`py-2 px-3 text-[9px] font-semibold uppercase tracking-wider whitespace-nowrap ${align === 'right' ? 'text-right' : 'text-left'} ${className}`}>
+      <Popover open={open} onOpenChange={o => { setOpen(o); if (!o) setQ(''); }}>
+        <PopoverTrigger asChild>
+          <button type="button" aria-label={`${label}: sort${options ? ' and filter' : ''}`}
+            className={`inline-flex select-none items-center gap-1 uppercase tracking-wider transition-colors hover:text-[#f5a623] ${active || filtering ? 'text-[#f5a623]' : 'text-[#5a6878]'} ${align === 'right' ? 'flex-row-reverse' : ''}`}>
+            {label}
+            {active ? (sort.dir === 'asc' ? <ChevronUp size={10} /> : <ChevronDown size={10} />) : <ChevronsUpDown size={10} className="opacity-30" />}
+            {filtering && <Filter size={9} className="fill-current" />}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent align={align === 'right' ? 'end' : 'start'} className="w-60 border-[#252e3a] bg-[#161c24] p-1.5 normal-case tracking-normal text-[#e2e8f0]">
+          <button className={`${item} ${active && sort.dir === 'asc' ? 'text-[#f5a623]' : ''}`} onClick={() => pick('asc')}><ArrowUpNarrowWide size={13} /> Sort ascending</button>
+          <button className={`${item} ${active && sort.dir === 'desc' ? 'text-[#f5a623]' : ''}`} onClick={() => pick('desc')}><ArrowDownWideNarrow size={13} /> Sort descending</button>
+          {active && <button className={`${item} text-[#8899aa]`} onClick={() => pick(null)}><X size={13} /> Clear sort</button>}
+          {options && (
+            <div className="mt-1 border-t border-[#252e3a] pt-1.5">
+              <div className="flex items-center justify-between px-2 pb-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#5a6878]">Filter</span>
+                {filtering && <button className="text-[10px] text-[#f5a623] hover:underline" onClick={() => onFilter?.([])}>Clear filter</button>}
+              </div>
+              {options.length > 8 && (
+                <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search values..." autoFocus
+                  className="mb-1 w-full rounded border border-[#252e3a] bg-[#0f1318] px-2 py-1 text-[11px] text-[#e2e8f0] placeholder:text-[#5a6878] focus:border-[#f5a623] focus:outline-none" />
+              )}
+              <div className="max-h-56 overflow-y-auto">
+                {shown.length > 0 && (
+                  <label className={`${item} cursor-pointer font-semibold`}><input type="checkbox" checked={allShownOn} onChange={toggleShown} /> {q ? 'All matching' : 'Select all'}</label>
+                )}
+                {shown.map(v => (
+                  <label key={v} className={`${item} cursor-pointer`}><input type="checkbox" checked={isOn(v)} onChange={() => toggle(v)} /><span className="truncate" title={v}>{v}</span></label>
+                ))}
+                {shown.length === 0 && <div className="px-2 py-2 text-[11px] text-[#5a6878]">{options.length ? 'No matching values' : 'No values'}</div>}
+              </div>
+            </div>
+          )}
+        </PopoverContent>
+      </Popover>
+    </th>
+  );
 }
 
 /**

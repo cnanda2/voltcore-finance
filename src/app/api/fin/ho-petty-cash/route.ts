@@ -1,0 +1,201 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { getDbForRequest } from '@/lib/db'
+import { assertPermission, hasPermission, isTenantAdmin } from '@/lib/fin-rbac'
+import { nextPrefixedCode } from '@/lib/auto-number'
+import { CREDIT, checkHoEntry, toHoEntries, type HoRecord } from '@/lib/ho-petty-cash'
+import { hoBook, headId, jobRef, poRef, siteTag, ENTRY_INCLUDE, flatten } from '@/lib/cash-book'
+
+export const dynamic = 'force-dynamic'
+
+const MODULE = 'PettyCash'
+const fail = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status })
+const actorFor = (request: NextRequest, body?: any) =>
+  request.cookies.get('erp_user_email')?.value || request.headers.get('x-actor-email') || body?.actor || ''
+
+const isoDay = (d: Date) => d.toISOString().slice(0, 10)
+
+/** HO petty cash is managed by Finance/Director and read by anyone with the view permission. */
+async function canWrite(pdb: any, request: NextRequest, actor: string): Promise<boolean> {
+  if (isTenantAdmin(request)) return true
+  if (!actor) return false
+  const [create, edit] = await Promise.all([
+    hasPermission(pdb, actor, 'PETTYCASH_CREATE'),
+    hasPermission(pdb, actor, 'PETTYCASH_EDIT'),
+  ])
+  return create.allowed || edit.allowed
+}
+
+async function guardRead(pdb: any, request: NextRequest, actor: string) {
+  if (isTenantAdmin(request)) return null
+  const denied = await assertPermission(pdb, actor, 'PETTYCASH_VIEW', { request, module: MODULE })
+  if (!denied.allowed) return fail(denied.reason || 'Not allowed', 403)
+  return null
+}
+
+async function loadEntries(pdb: any) {
+  const rows = await pdb.finCashEntry.findMany({ where: { book: { kind: 'HO' } }, include: ENTRY_INCLUDE })
+  return toHoEntries(rows.map(flatten))
+}
+
+/** checkHoEntry's columns, turned into links: the HO book, the head, Category/Site (Master Setup sites), job and PO. */
+async function entryColumns(pdb: any, d: HoRecord): Promise<{ error: string } | { data: any }> {
+  const [category, location, job] = await Promise.all([siteTag(pdb, d.costCenter, 'Category'), siteTag(pdb, d.department, 'Site'), jobRef(pdb, d.jobCode)])
+  for (const r of [category, location, job]) if ('error' in r) return { error: r.error }
+  return {
+    data: {
+      bookId: (await hoBook(pdb)).id,
+      date: d.date, type: d.type, amount: d.amount,
+      headId: await headId(pdb, 'HO', d.category, d.type === CREDIT && d.category === 'RECEIPT'),
+      categorySiteId: (category as { siteId: number | null }).siteId,
+      locationSiteId: (location as { siteId: number | null }).siteId,
+      jobId: (job as { jobId: number | null }).jobId,
+      ...(await poRef(pdb, d.referenceNo)),
+      paymentMode: d.paymentMode, description: d.description, remarks: d.remarks,
+    },
+  }
+}
+
+export async function GET(request: NextRequest) {
+  try {
+    const pdb = getDbForRequest(request)
+    const actor = actorFor(request)
+    const denied = await guardRead(pdb, request, actor)
+    if (denied) return denied
+    return NextResponse.json({ success: true, data: await loadEntries(pdb), canWrite: await canWrite(pdb, request, actor) })
+  } catch (error) {
+    console.error('Error fetching HO petty cash:', error)
+    return fail('Failed to fetch HO petty cash', 500)
+  }
+}
+
+async function createEntry(pdb: any, data: any, actor: string) {
+  const prefix = `HPC/${data.date.getFullYear()}/`
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const voucherNo = await nextPrefixedCode(pdb, 'finCashEntry', 'voucherNo', prefix, 5)
+    try {
+      return flatten(await pdb.finCashEntry.create({ data: { ...data, voucherNo, createdBy: actor || null }, include: ENTRY_INCLUDE }))
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e
+    }
+  }
+  return null
+}
+
+const MAX_BULK = 1000
+
+/**
+ * Bulk import: each row is checked and saved on its own, so one bad row does not
+ * stop the rest. A row matching an entry that was already in the book before the
+ * import began (`since`) is skipped, so importing the same sheet twice does not
+ * double it.
+ */
+async function bulkCreate(pdb: any, actor: string, entries: any[], since: Date | null) {
+  if (entries.length > MAX_BULK) return fail(`Send at most ${MAX_BULK} rows at a time`)
+  const results: { index: number; ok: boolean; duplicate?: boolean; voucherNo?: string; error?: string }[] = []
+  for (let index = 0; index < entries.length; index++) {
+    const checked = checkHoEntry(entries[index] ?? {})
+    if ('error' in checked) { results.push({ index, ok: false, error: checked.error }); continue }
+    const columns = await entryColumns(pdb, checked.data)
+    if ('error' in columns) { results.push({ index, ok: false, error: columns.error }); continue }
+    if (since) {
+      const { bookId, date, type, amount, description, headId, categorySiteId, locationSiteId, jobId, poId, poRef } = columns.data
+      const dup = await pdb.finCashEntry.findFirst({
+        where: { bookId, date, type, amount, description, headId, categorySiteId, locationSiteId, jobId, poId, poRef, createdAt: { lt: since } },
+        select: { voucherNo: true },
+      })
+      if (dup) { results.push({ index, ok: false, duplicate: true, error: `Already in the cash book as ${dup.voucherNo}` }); continue }
+    }
+    const record = await createEntry(pdb, columns.data, actor)
+    if (!record) { results.push({ index, ok: false, error: 'Could not allocate a voucher number' }); continue }
+    results.push({ index, ok: true, voucherNo: record.voucherNo })
+  }
+  return NextResponse.json({
+    success: true,
+    results,
+    created: results.filter(r => r.ok).length,
+    skipped: results.filter(r => r.duplicate).length,
+  })
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const pdb = getDbForRequest(request)
+    const actor = actorFor(request, body)
+    if (!(await canWrite(pdb, request, actor))) return fail('You do not have permission to add HO petty cash entries', 403)
+    if (Array.isArray(body.entries)) {
+      const since = body.since ? new Date(body.since) : null
+      return await bulkCreate(pdb, actor, body.entries, since && !Number.isNaN(since.getTime()) ? since : null)
+    }
+    const checked = checkHoEntry(body)
+    if ('error' in checked) return fail(checked.error)
+    const columns = await entryColumns(pdb, checked.data)
+    if ('error' in columns) return fail(columns.error)
+    const record = await createEntry(pdb, columns.data, actor)
+    if (!record) return fail('Could not allocate a voucher number — try again', 409)
+    return NextResponse.json({ success: true, data: toHoEntries([record as any])[0] }, { status: 201 })
+  } catch (error) {
+    console.error('Error creating HO petty cash entry:', error)
+    return fail('Failed to save the entry', 500)
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const pdb = getDbForRequest(request)
+    const actor = actorFor(request, body)
+    const id = Number(body.id)
+    if (!Number.isInteger(id) || id <= 0) return fail('id is required')
+    const found = await pdb.finCashEntry.findUnique({ where: { id }, include: ENTRY_INCLUDE })
+    if (!found || found.book.kind !== 'HO') return fail('Entry not found', 404)
+    const current = flatten(found)
+    if (!(await canWrite(pdb, request, actor))) return fail('You do not have permission to change HO petty cash entries', 403)
+    const merged = {
+      date: body.date ?? isoDay(current.date),
+      type: body.type ?? current.type,
+      amount: body.amount ?? current.amount,
+      accountType: body.accountType ?? current.category,
+      category: body.category ?? current.costCenter,
+      site: body.site ?? current.department,
+      mode: body.mode ?? current.paymentMode,
+      description: body.description ?? current.description,
+      jobCode: body.jobCode !== undefined ? body.jobCode : current.jobCode,
+      referenceNo: body.referenceNo !== undefined ? body.referenceNo : current.referenceNo,
+      remarks: body.remarks ?? current.remarks,
+    }
+    const checked = checkHoEntry(merged)
+    if ('error' in checked) return fail(checked.error)
+    const columns = await entryColumns(pdb, checked.data)
+    if ('error' in columns) return fail(columns.error)
+    const record = flatten(await pdb.finCashEntry.update({ where: { id }, data: columns.data, include: ENTRY_INCLUDE }))
+    return NextResponse.json({ success: true, data: toHoEntries([record as any])[0] })
+  } catch (error) {
+    console.error('Error updating HO petty cash entry:', error)
+    return fail('Failed to update the entry', 500)
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const pdb = getDbForRequest(request)
+    const actor = actorFor(request)
+    if (!(await canWrite(pdb, request, actor))) return fail('You do not have permission to delete HO petty cash entries', 403)
+    const idsParam = new URL(request.url).searchParams.get('ids')
+    if (idsParam !== null) {
+      const ids = idsParam.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0)
+      if (!ids.length) return fail('No valid ids')
+      const result = await pdb.finCashEntry.deleteMany({ where: { id: { in: ids }, book: { kind: 'HO' } } })
+      return NextResponse.json({ success: true, deleted: result.count, data: { ids } })
+    }
+    const id = Number(new URL(request.url).searchParams.get('id'))
+    if (!Number.isInteger(id) || id <= 0) return fail('id is required')
+    const current = await pdb.finCashEntry.findUnique({ where: { id }, select: { book: { select: { kind: true } } } })
+    if (!current || current.book.kind !== 'HO') return fail('Entry not found', 404)
+    await pdb.finCashEntry.delete({ where: { id } })
+    return NextResponse.json({ success: true, data: { id } })
+  } catch (error) {
+    console.error('Error deleting HO petty cash entry:', error)
+    return fail('Failed to delete the entry', 500)
+  }
+}
