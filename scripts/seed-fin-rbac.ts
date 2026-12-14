@@ -44,7 +44,7 @@ const ROLE_PERMISSIONS: Record<string, string[] | 'all'> = {
   // role catalog, site-scoped user assignments, and SoD rules (but not
   // Reports:CREATE — that permission is unrelated and was previously
   // (mis)reused to gate RBAC admin actions).
-  FINANCE_MGR: ['AP:VIEW', 'AP:APPROVE', 'AP:EXPORT', 'AR:VIEW', 'AR:APPROVE', 'AR:EXPORT', 'PettyCash:VIEW', 'PettyCash:APPROVE', 'PettyCash:EXPORT', 'Expenses:VIEW', 'Expenses:APPROVE', 'GL:CREATE', 'GL:VIEW', 'GL:EDIT', 'GL:APPROVE', 'Purchase:VIEW', 'Purchase:APPROVE', 'Payroll:VIEW', 'Inventory:VIEW', 'Inventory:APPROVE', 'Inventory:EXPORT', 'Reports:VIEW', 'Reports:EXPORT', 'Admin:VIEW', 'Admin:CREATE', 'Admin:EDIT', 'Admin:DELETE'],
+  FINANCE_MGR: ['BankReconciliation:VIEW', 'BankReconciliation:CREATE', 'BankReconciliation:EDIT', 'BankReconciliation:APPROVE', 'BankReconciliation:EXPORT', 'AP:VIEW', 'AP:APPROVE', 'AP:EXPORT', 'AR:VIEW', 'AR:APPROVE', 'AR:EXPORT', 'PettyCash:VIEW', 'PettyCash:APPROVE', 'PettyCash:EXPORT', 'Expenses:VIEW', 'Expenses:APPROVE', 'GL:CREATE', 'GL:VIEW', 'GL:EDIT', 'GL:APPROVE', 'Purchase:VIEW', 'Purchase:APPROVE', 'Payroll:VIEW', 'Inventory:VIEW', 'Inventory:APPROVE', 'Inventory:EXPORT', 'Reports:VIEW', 'Reports:EXPORT', 'Admin:VIEW', 'Admin:CREATE', 'Admin:EDIT', 'Admin:DELETE'],
   DIRECTOR: 'all',
   AUDITOR: 'all', // enforced read-only at the gate via role.readOnly
 }
