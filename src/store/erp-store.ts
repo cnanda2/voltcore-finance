@@ -19,7 +19,7 @@ export const MODULE_TREE: Record<string, string[]> = {
   reports: ['reports', 'report-manpower', 'report-attendance', 'report-payroll', 'report-leave', 'report-tour', 'report-late-fine', 'report-onboarding', 'report-turnover', 'report-training', 'report-notices', 'report-dispatch'],
   // Category groups (like HRMS / Organization)
   'login-role': ['fin-user-management', 'notifications-ultra'],
-  'master-setup': ['fin-sites', 'fin-jobs', 'fin-items', 'fin-clients', 'procurement-vendors', 'employees'],
+  'master-setup': ['fin-sites', 'fin-jobs', 'fin-items', 'fin-clients', 'procurement-vendors'],
   inventory: ['site-store', 'material-receipt', 'material-issue-wip', 'stock-ledger', 'scrap-entry'],
   'sales-billing': ['sales-orders', 'sales-quotations', 'ra-work-slider', 'sales-tax-invoices', 'receipt-entry', 'fin-credit-notes', 'quick-sales-entry', 'sales-register', 'day-book', 'sundry-debtors-creditors', 'sales-opportunity-pipeline', 'sales-tender-register', 'sales-client-accounts'],
   'finance-accounts': ['finance-dashboard', 'ledger', 'accounts-payable', 'accounts-receivable', 'fin-work-orders', 'bank-cash', 'fin-bank-reconciliation', 'journal-entries', 'taxation', 'fin-profit-loss', 'financial-reports', 'tally-sync', 'fin-payments', 'fin-payment-advices', 'debit-note', 'contra-voucher', 'quick-purchase-entry', 'account-groups', 'fin-journal-templates', 'fin-recurring-journals', 'fin-fixed-assets', 'gst-returns', 'gst-payments', 'gst-compliance'],
@@ -241,7 +241,6 @@ export const SUB_MODULES: Record<string, NavItem[]> = {
     { id: 'fin-items', icon: 'Package', label: 'Item Code Generator', section: 'Masters' },
     { id: 'fin-clients', icon: 'Users', label: 'Clients', section: 'Masters' },
     { id: 'procurement-vendors', icon: 'Users', label: 'Contractors Management', section: 'Masters' },
-    { id: 'employees', icon: 'HardHat', label: 'Employee Master', section: 'Masters' },
   ],
   inventory: [
     { id: 'site-store', icon: 'Warehouse', label: 'Site Store Management', section: 'Inventory' },

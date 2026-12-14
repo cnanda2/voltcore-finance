@@ -135,6 +135,38 @@ export function printGrn(r: any, profile: CompanyProfile) {
   openPrintWindow(`GRN: ${r.grnNo}`, body, profile);
 }
 
+// ── Material Receipt slip (flat GRN lines from Inventory › Material Receipt) ──
+// Every line sharing the GRN number prints on one slip.
+export function printMaterialReceipt(grnNo: string, lines: any[], profile: CompanyProfile) {
+  const first = lines[0] ?? {};
+  const totalQty = lines.reduce((s, l) => s + (Number(l.qtyReceived) || 0), 0);
+  const totalValue = lines.reduce((s, l) => s + (Number(l.value) || 0), 0);
+  const rows = lines.map((l, i) => `<tr>
+    ${tCell(String(i + 1))}
+    ${tCell(esc(l.itemName || '—'))}
+    ${tCell(esc(l.poRef || '—'))}
+    ${tCell(num(l.qtyPO, 2), true)}
+    ${tCell(num(l.qtyReceived, 2), true)}
+    ${tCell(esc(l.unit || ''))}
+    ${tCell(inr(l.rate), true)}
+    ${tCell(inr(l.value), true, true)}
+  </tr>`).join('');
+  const body = `
+  ${metaGrid([
+    ['GRN No', esc(grnNo)], ['Date', fmtDate(first.grnDate)], ['PO Ref', esc(first.poRef || '—')],
+    ['Job Code', esc(first.jobCode || '—')], ['Site', esc(first.siteCode || '—')], ['Lines', String(lines.length)],
+  ])}
+  <table>${tHead(['#', 'Item', 'PO Ref', 'PO Qty', 'Received', 'Unit', 'Rate (₹)', 'Value (₹)'])}<tbody>${rows}</tbody>
+    <tfoot><tr>
+      ${tCell('<strong>Totals</strong>', false, true)}${tCell('')}${tCell('')}${tCell('')}
+      ${tCell(num(totalQty, 2), true, true)}${tCell('')}${tCell('')}
+      ${tCell(inr(totalValue), true, true)}
+    </tr></tfoot>
+  </table>
+  ${sigRow(['Received by / Store Keeper', 'Quality Inspection', 'Store-in-Charge'])}`;
+  openPrintWindow(`GRN: ${grnNo}`, body, profile);
+}
+
 // ── MRS Slip ───────────────────────────────────────────────────────────
 export function printMrs(r: any, profile: CompanyProfile, stockIndex?: Record<string, { balance: number; unit: string }>) {
   const lines = r.lines ?? [];

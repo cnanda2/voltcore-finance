@@ -422,11 +422,9 @@ function Sidebar({ onLogout }: { onLogout?: () => void }) {
 
 // ── Topbar ──────────────────────────────────────────────────────
 function Topbar({ onLogout }: { onLogout?: () => void }) {
-  const { activeModule, activeParentModule, setSidebarOpen, setActiveModule, goBack, userRole, allowedModules } = useERPStore();
+  const { activeModule, setSidebarOpen, setActiveModule, goBack, userRole, allowedModules } = useERPStore();
   const config = MODULE_CONFIG[activeModule];
-  const breadcrumb = activeModule === 'employees' && activeParentModule === 'master-setup'
-    ? 'Master Setup › Employee Master'
-    : config?.breadcrumb || '';
+  const breadcrumb = config?.breadcrumb || '';
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
   // Finance alerts live in their own inbox (Notifications Ultra); the bell

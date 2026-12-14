@@ -1,9 +1,11 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { PackageCheck, Plus, RefreshCw, IndianRupee, Trash2, Boxes } from 'lucide-react';
+import { PackageCheck, Plus, RefreshCw, IndianRupee, Trash2, Boxes, Printer } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTableControls, SearchInput } from './_table-controls';
+import { useCompanyProfile } from '@/hooks/use-company-profile';
+import { printMaterialReceipt } from './store-print';
 
 interface GRNLine {
   id: number;
@@ -28,6 +30,9 @@ export default function MaterialReceipt() {
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  const profile = useCompanyProfile();
+
+  const printSlip = (grnNo: string) => printMaterialReceipt(grnNo, rows.filter(r => r.grnNo === grnNo), profile);
 
   const fetchData = async () => {
     setLoading(true);
@@ -161,7 +166,10 @@ export default function MaterialReceipt() {
                   <td className="px-3 py-3 text-[#8899aa]">₹{r.rate.toLocaleString('en-IN')}</td>
                   <td className="px-3 py-3 text-[#f5a623] font-mono font-semibold">₹{r.value.toLocaleString('en-IN')}</td>
                   <td className="px-3 py-3 text-[#8899aa]">{r.jobCode || '—'}</td>
-                  <td className="px-3 py-3"><button onClick={() => del(r.id)} className="text-[#ff3d3d]/70 hover:text-[#ff3d3d]"><Trash2 size={13} /></button></td>
+                  <td className="px-3 py-3"><div className="flex items-center gap-2">
+                    <button onClick={() => printSlip(r.grnNo)} title="Print GRN slip" className="text-[#5a6878] hover:text-[#00e676]"><Printer size={13} /></button>
+                    <button onClick={() => del(r.id)} title="Delete" className="text-[#ff3d3d]/70 hover:text-[#ff3d3d]"><Trash2 size={13} /></button>
+                  </div></td>
                 </tr>
               ))}
               {tc.pageItems.length === 0 && (
