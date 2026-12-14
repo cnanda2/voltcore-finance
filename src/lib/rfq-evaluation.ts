@@ -179,10 +179,18 @@ export const OPEN_FOR_BIDS = ['Draft', 'Sent', 'Responses Received']
 /** Statuses from which an RFQ can be awarded. */
 export const AWARDABLE = ['Sent', 'Responses Received']
 
+/** PO statuses that no longer hold an award: the RFQ can be awarded again. */
+export const DEAD_PO_STATUSES = ['Cancelled', 'Rejected']
+
+/** POs raised from an RFQ that still stand (not cancelled or rejected). */
+export const livePos = <T extends { status?: string | null }>(pos: T[]): T[] =>
+  pos.filter(p => !DEAD_PO_STATUSES.includes(String(p.status ?? '')))
+
 /**
- * Whether an RFQ can be awarded now. An RFQ marked Awarded with no PO was
- * awarded under the old flow, which flipped the status without raising the
- * PO; it stays awardable so its PO can still be raised.
+ * Whether an RFQ can be awarded now, given how many of its POs still stand.
+ * An RFQ marked Awarded with no live PO (awarded under the old flow without a
+ * PO, or whose PO was cancelled, rejected or deleted) stays awardable so a PO
+ * can still be raised.
  */
-export const canAwardRfq = (status: string, poCount: number): boolean =>
-  poCount === 0 && (AWARDABLE.includes(status) || status === 'Awarded')
+export const canAwardRfq = (status: string, livePoCount: number): boolean =>
+  livePoCount === 0 && (AWARDABLE.includes(status) || status === 'Awarded')

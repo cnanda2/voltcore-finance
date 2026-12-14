@@ -3,7 +3,8 @@ import { getDbForRequest } from '@/lib/db'
 import { nextSeriesCode } from '@/lib/auto-number'
 import { notifyFinance, deriveFinYear, FIN_TEAM, inr } from '@/lib/notification-bus'
 import { denyUnlessAdmin, approvedTaxCode } from '@/lib/po-rules'
-import { canAwardRfq, allocateAllToVendor, summariseAllocation, type Allocation } from '@/lib/rfq-evaluation'
+import { canAwardRfq, allocateAllToVendor, summariseAllocation, DEAD_PO_STATUSES, type Allocation } from '@/lib/rfq-evaluation'
+import { remapDanglingBids } from '@/lib/rfq-bid-repair'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,12 +41,20 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
 
     const rfq = await pdb.finRFQ.findUnique({ where: { id: rfqId }, include: { lineItems: { orderBy: { id: 'asc' } }, bids: true } })
     if (!rfq) return fail('RFQ not found', 404)
-    // An Awarded RFQ with no PO was awarded under the old flow without its PO;
-    // it can be awarded again. The PO check below rejects it if a PO exists.
+    // Bids saved before line-item ids were stable point at ids this RFQ no
+    // longer owns; re-link them the same way the comparison screen does, so the
+    // allocation it sent matches the bids priced here.
+    remapDanglingBids(rfq.lineItems, rfq.bids)
+    // An Awarded RFQ with no live PO (old flow, or its PO was cancelled,
+    // rejected or deleted) can be awarded again. The PO check below rejects it
+    // while a live PO exists.
     if (!canAwardRfq(rfq.status, 0)) return fail(`A ${rfq.status} RFQ cannot be awarded`, 409)
 
     const existingPo = await pdb.finPurchaseOrder.findFirst({
-      where: { OR: [{ rfqId }, { descriptionOfWork: { startsWith: `${rfq.rfqNo} — ` } }] },
+      where: {
+        OR: [{ rfqId }, { descriptionOfWork: { startsWith: `${rfq.rfqNo} — ` } }],
+        status: { notIn: DEAD_PO_STATUSES },
+      },
       select: { poNo: true },
     })
     if (existingPo) return fail(`PO ${existingPo.poNo} has already been raised for ${rfq.rfqNo}`, 409)
@@ -118,9 +127,13 @@ export async function POST(request: NextRequest, ctx: { params: Promise<{ id: st
       // Lock the RFQ row so two awards of the same RFQ run one after the other,
       // then re-check under the lock that it is still awardable with no PO.
       await tx.$queryRaw`SELECT "id" FROM "FinRFQ" WHERE "id" = ${rfqId} FOR UPDATE`
-      const current = await tx.finRFQ.findUnique({ where: { id: rfqId }, select: { status: true, _count: { select: { purchaseOrders: true } } } })
-      if (!current || !canAwardRfq(current.status, current._count.purchaseOrders)) throw new AwardConflict()
+      const current = await tx.finRFQ.findUnique({ where: { id: rfqId }, select: { status: true } })
+      const livePoCount = await tx.finPurchaseOrder.count({ where: { rfqId, status: { notIn: DEAD_PO_STATUSES } } })
+      if (!current || !canAwardRfq(current.status, livePoCount)) throw new AwardConflict()
       await tx.finRFQ.update({ where: { id: rfqId }, data: { status: 'Awarded', awardNote } })
+      // A re-award replaces the previous one: clear the old winners first, so a
+      // line left out this time does not still show the cancelled PO's vendor.
+      await tx.finRFQLineItem.updateMany({ where: { rfqId }, data: { awardedVendorId: null, awardedPoId: null } })
       const created: Awaited<ReturnType<typeof tx.finPurchaseOrder.create>>[] = []
       for (const share of summary.byVendor) {
         const vendor = vendorById.get(share.vendorId)!

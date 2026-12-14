@@ -1,16 +1,16 @@
 'use client';
 
 import { useState, useEffect, useMemo } from 'react';
-import { BarChart3, Trophy, Check, Loader2, ShoppingCart, Truck, Clock, ShieldCheck, Layers, User } from 'lucide-react';
+import { BarChart3, Trophy, Check, Loader2, ShoppingCart, Truck, Clock, ShieldCheck, Layers, User, RefreshCw, Info } from 'lucide-react';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
-import { useTableControls } from './_table-controls';
 import { ExportButton, type ExportColumn } from './_import-export';
 import { remapDanglingBids } from '@/lib/rfq-bid-repair';
+import { getCurrentUserEmail } from '@/lib/current-user';
 import { useIsAdmin, useApprovedTaxCodes, ADMIN_ONLY } from './_po-admin';
 import {
   evaluateVendors, recommendVendor, lowestCompliantPrice, allocateAllToVendor, summariseAllocation,
-  canAwardRfq, type VendorEvaluation, type Allocation,
+  canAwardRfq, livePos, type VendorEvaluation, type Allocation,
 } from '@/lib/rfq-evaluation';
 
 interface LineItem { id: number; description: string; qty: number; unit: string; awardedVendorId?: number | null; awardedPoId?: number | null; }
@@ -34,15 +34,18 @@ interface MatrixRow { item: LineItem; vendors: Record<number, MatrixCell>; }
 
 // Totals, lowest-price markers and the full-quote hint come from the shared
 // evaluation (src/lib/rfq-evaluation.ts), so this screen agrees with RFQ Management.
-function buildMatrix(rfq: RFQ | null): { vendors: number[]; rows: MatrixRow[]; evals: Record<number, VendorEvaluation>; recommended: number | null } {
+// While the RFQ is open for award, only invited vendors are compared (the award
+// endpoint refuses anyone else); once POs exist, every recorded bid is shown.
+function buildMatrix(rfq: RFQ | null, invitedOnly: boolean): { vendors: number[]; rows: MatrixRow[]; evals: Record<number, VendorEvaluation>; recommended: number | null } {
   if (!rfq) return { vendors: [], rows: [], evals: {}, recommended: null };
-  const evalList = evaluateVendors(rfq.lineItems, rfq.bids).filter(e => e.pricedLines > 0);
+  const bids = invitedOnly ? rfq.bids.filter(b => rfq.vendorIds.includes(b.vendorId)) : rfq.bids;
+  const evalList = evaluateVendors(rfq.lineItems, bids).filter(e => e.pricedLines > 0);
   const vendors = evalList.map(e => e.vendorId);
   const rows: MatrixRow[] = rfq.lineItems.map(item => {
-    const min = lowestCompliantPrice(item.id, rfq.bids);
+    const min = lowestCompliantPrice(item.id, bids);
     const cells: Record<number, MatrixCell> = {};
     for (const v of vendors) {
-      const bid = rfq.bids.find(b => b.lineItemId === item.id && b.vendorId === v && b.unitPrice > 0);
+      const bid = bids.find(b => b.lineItemId === item.id && b.vendorId === v && b.unitPrice > 0);
       cells[v] = { bid, isLowest: !!bid && min !== null && bid.compliant !== false && bid.unitPrice === min };
     }
     return { item, vendors: cells };
@@ -50,15 +53,26 @@ function buildMatrix(rfq: RFQ | null): { vendors: number[]; rows: MatrixRow[]; e
   return { vendors, rows, evals: Object.fromEntries(evalList.map(e => [e.vendorId, e])), recommended: recommendVendor(evalList) };
 }
 
-// Performance % per vendor: share of lines quoted × share of quotes compliant.
-function vendorScore(e: VendorEvaluation | undefined): number {
+// Share of the RFQ's lines this vendor quoted compliantly. This is a fact from
+// the bids, not a vendor-performance rating.
+function compliantCoverage(e: VendorEvaluation | undefined): number {
   if (!e || !e.totalLines) return 0;
-  const coverage = e.pricedLines / e.totalLines;
-  const compliance = e.pricedLines ? e.compliantLines / e.pricedLines : 0;
-  return Math.round((coverage * 0.6 + compliance * 0.4) * 100);
+  return Math.round((e.compliantLines / e.totalLines) * 100);
 }
 
 const inr = (n: number) => '₹' + (Math.round((n || 0) * 100) / 100).toLocaleString('en-IN');
+
+// Today as YYYY-MM-DD in the user's own time zone (toISOString is UTC, which is
+// still yesterday in India before 05:30).
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const NOT_AWARDABLE: Record<string, string> = {
+  Draft: 'This RFQ is still a Draft. Send it to vendors in RFQ Management before awarding.',
+  Cancelled: 'This RFQ is Cancelled. Reopen it in RFQ Management to award it.',
+};
 
 export default function RfqComparisonMatrix() {
   const [rfqs, setRfqs] = useState<RFQ[]>([]);
@@ -80,14 +94,12 @@ export default function RfqComparisonMatrix() {
   const [poSaving, setPoSaving] = useState(false);
   const [poForm, setPoForm] = useState({
     siteId: '', jobCode: '', costCenter: '', department: '',
-    projectManager: '', date: new Date().toISOString().split('T')[0],
+    projectManager: '', date: localToday(),
     paymentTerms: 'Net 30', taxCodeId: '', instructions: '', awardNote: '',
   });
 
   const isAdmin = useIsAdmin();
   const taxCodes = useApprovedTaxCodes();
-
-  const tc = useTableControls(rfqs, (r) => `${r.rfqNo} ${r.description} ${r.project}`);
 
   const fetchData = async () => {
     setLoading(true);
@@ -102,13 +114,14 @@ export default function RfqComparisonMatrix() {
       if (vendRes?.success) setVendorNames(Object.fromEntries((vendRes.data || []).map((v: { id: number; name: string }) => [v.id, v.name])));
       if (siteRes?.success) setSites((siteRes.data || []).map((s: { id: number; name: string }) => ({ id: s.id, name: s.name })));
       if (jobRes?.success) setJobs((jobRes.data || []).map((j: { id: number; jobCode: string; siteId: number }) => ({ id: j.id, jobCode: j.jobCode, siteId: j.siteId })));
-      if (rfqRes?.success && rfqRes.data?.length) {
-        const mapped: RFQ[] = rfqRes.data.map((r: any) => toRfq(r));
+      if (rfqRes?.success) {
+        const mapped: RFQ[] = (rfqRes.data || []).map((r: any) => toRfq(r));
         // Bids recorded before line-item ids were stabilised point at ids this RFQ
         // no longer owns; re-link them so the matrix and the PO payload get prices.
         mapped.forEach(r => remapDanglingBids(r.lineItems, r.bids));
         setRfqs(mapped);
-        setSelectedId(prev => prev ?? mapped[0]?.id ?? null);
+        // Keep the current RFQ on refresh if it still exists.
+        setSelectedId(prev => (prev !== null && mapped.some(r => r.id === prev)) ? prev : mapped[0]?.id ?? null);
       }
     } catch { toast.error('Failed to load the quotation comparison'); }
     finally { setLoading(false); }
@@ -117,12 +130,16 @@ export default function RfqComparisonMatrix() {
   useEffect(() => { fetchData(); }, []);
 
   const selected = rfqs.find(r => r.id === selectedId) || null;
-  const matrix = useMemo(() => buildMatrix(selected), [selected]);
-  const fullQuoteHint = matrix.recommended; // lowest full compliant quote — information only
   const isAwarded = selected?.status === 'Awarded';
   const pos = selected?.purchaseOrders ?? [];
-  const hasPo = pos.length > 0;
-  const canAward = !!selected && canAwardRfq(selected.status, pos.length);
+  // A cancelled or rejected PO no longer holds the award: the RFQ can be awarded again.
+  const hasPo = livePos(pos).length > 0;
+  const canAward = !!selected && canAwardRfq(selected.status, livePos(pos).length);
+  const matrix = useMemo(() => buildMatrix(selected, canAward), [selected, canAward]);
+  const fullQuoteHint = matrix.recommended; // lowest full compliant quote — information only
+  const uninvitedBidders = selected && canAward
+    ? [...new Set(selected.bids.filter(b => !selected.vendorIds.includes(b.vendorId)).map(b => b.vendorId))]
+    : [];
   const taxPercent = taxCodes.find(c => String(c.id) === poForm.taxCodeId)?.rate ?? 0;
 
   // The allocation management has chosen so far.
@@ -156,7 +173,17 @@ export default function RfqComparisonMatrix() {
     if (!selected) return;
     if (!isAdmin) { toast.error(ADMIN_ONLY); return; }
     if (!summary.byVendor.length) { toast.error(awardMode === 'single' ? 'Select a supplier first' : 'Choose a vendor for at least one line'); return; }
-    setPoForm(f => ({ ...f, siteId: f.siteId || (sites[0]?.id ? String(sites[0].id) : ''), jobCode: f.jobCode || (siteJobs[0]?.jobCode || ''), instructions: f.instructions || `Against ${selected.rfqNo} — deliver to site. Site contact: ${poForm.projectManager || 'TBD'}` }));
+    setPoForm(f => {
+      const siteId = f.siteId || (sites[0]?.id ? String(sites[0].id) : '');
+      // The default job must belong to the default site, or the award is refused.
+      const jobsForSite = jobs.filter(j => !siteId || j.siteId === Number(siteId));
+      const jobCode = jobsForSite.some(j => j.jobCode === f.jobCode) ? f.jobCode : (jobsForSite[0]?.jobCode || '');
+      return {
+        ...f, siteId, jobCode,
+        date: f.date || localToday(),
+        instructions: f.instructions || `Against ${selected.rfqNo} — deliver to site.`,
+      };
+    });
     setPoOpen(true);
   };
 
@@ -169,8 +196,9 @@ export default function RfqComparisonMatrix() {
       // each line marked with its winner, and the RFQ marked Awarded.
       const res = await fetch(`/api/procurement/rfqs/${selected.id}/award`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-actor-email': getCurrentUserEmail() },
         body: JSON.stringify({
+          actor: getCurrentUserEmail(),
           allocations,
           freightByVendor: Object.fromEntries(summary.byVendor.map(g => [g.vendorId, g.freight])),
           siteId: Number(poForm.siteId),
@@ -186,7 +214,12 @@ export default function RfqComparisonMatrix() {
         }),
       });
       const json = await res.json().catch(() => null);
-      if (!json?.success) { toast.error(json?.error || 'Failed to create PO'); return; }
+      if (!json?.success) {
+        toast.error(json?.error || 'Failed to create PO');
+        // Someone else awarded it meanwhile: reload so the screen shows their PO.
+        if (res.status === 409) { setPoOpen(false); resetDecision(); fetchData(); }
+        return;
+      }
       const updated = toRfq(json.data.rfq);
       remapDanglingBids(updated.lineItems, updated.bids);
       setRfqs(prev => prev.map(r => r.id === selected.id ? updated : r));
@@ -219,7 +252,8 @@ export default function RfqComparisonMatrix() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <ExportButton records={tc.pageItems} columns={RFQ_COLUMNS} filename="rfq-comparison" />
+          <button onClick={fetchData} className="p-1.5 text-[#5a6878] hover:text-[#e2e8f0]" title="Refresh"><RefreshCw size={14} /></button>
+          <ExportButton records={rfqs} columns={RFQ_COLUMNS} filename="rfq-comparison" />
         </div>
       </div>
 
@@ -256,14 +290,28 @@ export default function RfqComparisonMatrix() {
                   </div>
                   <div className="flex items-center gap-2 flex-wrap justify-end">
                     {pos.map(p => (
-                      <span key={p.id} className="flex items-center gap-1.5 text-[11px] font-bold text-[#00e676] bg-[#00e676]/10 px-3 py-1.5 rounded-lg" title={p.vendorName}>
+                      <span key={p.id} title={p.vendorName}
+                        className={`flex items-center gap-1.5 text-[11px] font-bold px-3 py-1.5 rounded-lg ${livePos([p]).length ? 'text-[#00e676] bg-[#00e676]/10' : 'text-[#5a6878] bg-[#252e3a]/60 line-through'}`}>
                         <ShieldCheck size={13} /> {p.poNo}{p.vendorName ? ` · ${p.vendorName}` : ''} · {p.status}
                       </span>
                     ))}
-                    {!hasPo && isAwarded && <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg"><Clock size={13} /> Awarded · PO pending</span>}
+                    {!hasPo && isAwarded && (
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg">
+                        <Clock size={13} /> {pos.length ? 'PO cancelled or rejected · award again' : 'Awarded · PO pending'}
+                      </span>
+                    )}
                     {!hasPo && fullQuoteHint && <div className="flex items-center gap-1.5 text-[11px] font-bold text-[#f5a623] bg-[#f5a623]/10 px-3 py-1.5 rounded-lg" title="Lowest total among vendors who quoted every line compliantly — information only"><Trophy size={13} /> Lowest full quote: {vName(fullQuoteHint)}</div>}
                   </div>
                 </div>
+
+                {!canAward && !hasPo && NOT_AWARDABLE[selected.status] && (
+                  <div className="px-4 py-2.5 border-b border-[#252e3a] flex items-center gap-2 text-[11px] text-[#f5a623]"><Info size={13} /> {NOT_AWARDABLE[selected.status]}</div>
+                )}
+                {uninvitedBidders.length > 0 && (
+                  <div className="px-4 py-2.5 border-b border-[#252e3a] flex items-center gap-2 text-[11px] text-[#f5a623]">
+                    <Info size={13} /> Bids from {uninvitedBidders.map(vName).join(', ')} are hidden: {uninvitedBidders.length > 1 ? 'they were' : 'this vendor was'} not invited to this RFQ. Invite them in RFQ Management to compare and award.
+                  </div>
+                )}
 
                 {/* Award mode switch */}
                 {canAward && matrix.vendors.length > 0 && (
@@ -367,7 +415,8 @@ export default function RfqComparisonMatrix() {
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {matrix.vendors.map((v, vi) => {
                   const ev = matrix.evals[v];
-                  const score = vendorScore(ev);
+                  const score = compliantCoverage(ev);
+                  const note = selected.bids.find(b => b.vendorId === v && b.notes)?.notes;
                   const leadDays = ev?.maxLeadTime ?? 0;
                   const isSel = selectedVendor === v;
                   return (
@@ -382,9 +431,9 @@ export default function RfqComparisonMatrix() {
                         ) : null}
                       </div>
                       <div className="flex items-center gap-3 text-[9px] text-[#5a6878] mb-2">
-                        <span className="flex items-center gap-1"><ShieldCheck size={10} className={score >= 90 ? 'text-[#00e676]' : score >= 70 ? 'text-[#f5a623]' : 'text-[#ff3d3d]'} /> {score}% performance</span>
-                        <span className="flex items-center gap-1"><Clock size={10} /> {leadDays || '—'}d lead</span>
-                        <span className="flex items-center gap-1"><Truck size={10} /> {selected.bids.find(b => b.vendorId === v)?.notes?.slice(0, 12) || 'Standard'}</span>
+                        <span className="flex items-center gap-1" title="Share of RFQ lines this vendor quoted compliantly"><ShieldCheck size={10} className={score >= 100 ? 'text-[#00e676]' : score >= 50 ? 'text-[#f5a623]' : 'text-[#ff3d3d]'} /> {score}% lines covered</span>
+                        <span className="flex items-center gap-1"><Clock size={10} /> {leadDays ? `${leadDays}d lead` : 'lead —'}</span>
+                        {note && <span className="flex items-center gap-1 truncate" title={note}><Truck size={10} /> {note.length > 18 ? `${note.slice(0, 18)}…` : note}</span>}
                       </div>
                       <div className="flex items-center justify-between">
                         <span className={`text-[9px] ${ev?.fullCoverage ? 'text-[#5a6878]' : 'text-[#f5a623]'}`}>{ev?.pricedLines ?? 0} of {selected.lineItems.length} items quoted{ev && ev.compliantLines < ev.pricedLines ? ` · ${ev.pricedLines - ev.compliantLines} non-compliant` : ''}</span>
