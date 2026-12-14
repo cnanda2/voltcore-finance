@@ -10,41 +10,92 @@ export type PrimaryGroup = 'Assets' | 'Liabilities' | 'Capital' | 'Income' | 'Ex
 
 export const PRIMARY_GROUPS: PrimaryGroup[] = ['Assets', 'Liabilities', 'Capital', 'Income', 'Expenses'];
 
-// Tally's standard sub-groups (group heads) under each primary group.
-export const TALLY_SUBGROUPS: Record<PrimaryGroup, string[]> = {
-  Assets: [
-    'Fixed Assets',
-    'Investments',
-    'Current Assets',
-    'Sundry Debtors',
-    'Cash-in-Hand',
-    'Bank Accounts',
-    'Loans & Advances (Asset)',
-    'Stock-in-Hand',
-    'Deposits (Asset)',
-    'Misc. Expenses (ASSET)',
-  ],
-  Liabilities: [
-    'Current Liabilities',
-    'Sundry Creditors',
-    'Duties & Taxes',
-    'Provisions',
-    'Loans (Liability)',
-    'Secured Loans',
-    'Unsecured Loans',
-    'Bank OD A/c',
-    'Bank OCC A/c',
-    'Branch / Divisions',
-  ],
-  Capital: ['Capital Account', 'Reserves & Surplus'],
-  Income: ['Sales Accounts', 'Direct Incomes', 'Indirect Incomes'],
-  Expenses: ['Purchase Accounts', 'Direct Expenses', 'Indirect Expenses'],
-};
+// Tally's 28 predefined groups: 15 primary groups (under = null) and 13
+// sub-groups, in Tally's order. `nature` is the ERP's 5-bucket classification
+// used by reports; `pl` marks Profit & Loss groups (the rest are Balance Sheet).
+export interface TallyGroup { name: string; under: string | null; nature: PrimaryGroup; pl: boolean; }
+
+const bs = (name: string, nature: PrimaryGroup, under: string | null = null): TallyGroup => ({ name, under, nature, pl: false });
+const pl = (name: string, nature: PrimaryGroup): TallyGroup => ({ name, under: null, nature, pl: true });
+
+export const TALLY_TREE: TallyGroup[] = [
+  bs('Branch / Divisions', 'Liabilities'),
+  bs('Capital Account', 'Capital'),
+  bs('Reserves & Surplus', 'Capital', 'Capital Account'),
+  bs('Current Assets', 'Assets'),
+  bs('Bank Accounts', 'Assets', 'Current Assets'),
+  bs('Cash-in-Hand', 'Assets', 'Current Assets'),
+  bs('Deposits (Asset)', 'Assets', 'Current Assets'),
+  bs('Loans & Advances (Asset)', 'Assets', 'Current Assets'),
+  bs('Stock-in-Hand', 'Assets', 'Current Assets'),
+  bs('Sundry Debtors', 'Assets', 'Current Assets'),
+  bs('Current Liabilities', 'Liabilities'),
+  bs('Duties & Taxes', 'Liabilities', 'Current Liabilities'),
+  bs('Provisions', 'Liabilities', 'Current Liabilities'),
+  bs('Sundry Creditors', 'Liabilities', 'Current Liabilities'),
+  bs('Fixed Assets', 'Assets'),
+  bs('Investments', 'Assets'),
+  bs('Loans (Liability)', 'Liabilities'),
+  bs('Bank OD A/c', 'Liabilities', 'Loans (Liability)'),
+  bs('Secured Loans', 'Liabilities', 'Loans (Liability)'),
+  bs('Unsecured Loans', 'Liabilities', 'Loans (Liability)'),
+  bs('Misc. Expenses (ASSET)', 'Assets'),
+  bs('Suspense A/c', 'Liabilities'),
+  pl('Direct Expenses', 'Expenses'),
+  pl('Direct Incomes', 'Income'),
+  pl('Indirect Expenses', 'Expenses'),
+  pl('Indirect Incomes', 'Income'),
+  pl('Purchase Accounts', 'Expenses'),
+  pl('Sales Accounts', 'Income'),
+];
+
+const TREE_BY_NAME = new Map(TALLY_TREE.map(g => [g.name.toLowerCase(), g]));
+
+// Tally's groups (group heads) under each of the ERP's 5 nature buckets.
+export const TALLY_SUBGROUPS: Record<PrimaryGroup, string[]> = Object.fromEntries(
+  PRIMARY_GROUPS.map(p => [p, TALLY_TREE.filter(g => g.nature === p).map(g => g.name)]),
+) as Record<PrimaryGroup, string[]>;
 
 // Built-in heads, captured before any custom group is registered.
 const BUILTIN_SUBGROUPS: Record<PrimaryGroup, string[]> = Object.fromEntries(
   PRIMARY_GROUPS.map(p => [p, [...TALLY_SUBGROUPS[p]]]),
 ) as Record<PrimaryGroup, string[]>;
+
+// Custom group name (lower-case) → the group it sits under.
+let customParents = new Map<string, string>();
+
+/** The ERP nature bucket of any group: a bucket, a Tally group, a Tally alias or a registered custom group. */
+export function natureOf(group: string | null | undefined): PrimaryGroup | null {
+  let g = (group || '').trim();
+  for (let hops = 0; g && hops < 20; hops++) {
+    const bucket = PRIMARY_GROUPS.find(p => p.toLowerCase() === g.toLowerCase());
+    if (bucket) return bucket;
+    const builtin = TREE_BY_NAME.get(g.toLowerCase());
+    if (builtin) return builtin.nature;
+    const alias = SUBGROUP_ALIAS[g.toLowerCase()];
+    if (alias) { g = alias; continue; }
+    g = customParents.get(g.toLowerCase()) || '';
+  }
+  return null;
+}
+
+/** Built-in Tally groups directly under `group` (null → the 15 primary groups). */
+export function childrenOf(group: string | null): TallyGroup[] {
+  return TALLY_TREE.filter(g => g.under === group);
+}
+
+export function tallyGroup(name: string): TallyGroup | undefined {
+  return TREE_BY_NAME.get(name.trim().toLowerCase());
+}
+
+/** A stored group string spelled as its Tally group (aliases resolved), or unchanged. */
+export function canonicalGroupName(group: string): string {
+  const g = group.trim();
+  const builtin = TREE_BY_NAME.get(g.toLowerCase());
+  if (builtin) return builtin.name;
+  const alias = SUBGROUP_ALIAS[g.toLowerCase()];
+  return alias && TREE_BY_NAME.has(alias.toLowerCase()) ? alias : group;
+}
 
 export function isBuiltinGroup(name: string): boolean {
   const n = name.trim().toLowerCase();
@@ -60,13 +111,16 @@ export function builtinSubGroupsOf(primary: PrimaryGroup): string[] {
 /**
  * Replace the user-defined groups (FinAccountGroup rows) appended to
  * TALLY_SUBGROUPS, so every helper here treats them like Tally heads.
+ * A custom group's parent is a Tally group or (legacy) a nature bucket.
  * Built-in heads are never removed.
  */
 export function registerCustomGroups(groups: { name: string; parent: string }[]): void {
   for (const p of PRIMARY_GROUPS) TALLY_SUBGROUPS[p] = [...BUILTIN_SUBGROUPS[p]];
+  customParents = new Map(groups.map(g => [g.name.toLowerCase(), g.parent]));
   for (const g of groups) {
-    if (!(PRIMARY_GROUPS as string[]).includes(g.parent)) continue;
-    const list = TALLY_SUBGROUPS[g.parent as PrimaryGroup];
+    const nature = natureOf(g.parent);
+    if (!nature) continue;
+    const list = TALLY_SUBGROUPS[nature];
     if (!list.includes(g.name)) list.push(g.name);
   }
 }
@@ -102,6 +156,8 @@ export function primaryOf(group: string | null | undefined, type?: string | null
     const alias = ALIAS[g.toLowerCase()];
     if (alias) return alias;
     for (const p of PRIMARY_GROUPS) if (TALLY_SUBGROUPS[p].some(s => s.toLowerCase() === g.toLowerCase())) return p;
+    const nature = natureOf(g);
+    if (nature) return nature;
   }
   return TYPE_TO_PRIMARY[(type || '').trim()] || 'Assets';
 }
@@ -144,6 +200,9 @@ const SUBGROUP_ALIAS: Record<string, string> = {
   'expenses (direct)': 'Direct Expenses',
   'expenses (indirect)': 'Indirect Expenses',
   'retained earnings': 'Reserves & Surplus',
+  'bank occ a/c': 'Bank OD A/c',
+  'suspense': 'Suspense A/c',
+  'suspense account': 'Suspense A/c',
 };
 
 /**
@@ -178,7 +237,8 @@ const HEAD_RULES: Record<PrimaryGroup, [RegExp, string][]> = {
   Liabilities: [
     [/gst|\btds\b|tax|duties/, 'Duties & Taxes'],
     [/provision/, 'Provisions'],
-    [/\bocc\b|cash credit/, 'Bank OCC A/c'],
+    [/suspense/, 'Suspense A/c'],
+    [/\bocc\b|cash credit/, 'Bank OD A/c'],
     [/overdraft|\bod\b|bank od/, 'Bank OD A/c'],
     [/secured loan|secured/, 'Secured Loans'],
     [/unsecured/, 'Unsecured Loans'],

@@ -2749,7 +2749,7 @@ model FinAccount {
 model FinAccountGroup {
   id          Int      @id @default(autoincrement())
   name        String   @unique
-  parent      String // primary group: Assets | Liabilities | Capital | Income | Expenses
+  parent      String // Tally group it sits under (one of the 28 in src/lib/tally-groups.ts); legacy rows: Assets | Liabilities | Capital | Income | Expenses
   description String?
   createdBy   String?
   createdAt   DateTime @default(now())

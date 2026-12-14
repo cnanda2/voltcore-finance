@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission } from '@/lib/fin-rbac'
-import { PRIMARY_GROUPS, builtinSubGroupsOf, isBuiltinGroup } from '@/lib/tally-groups'
+import { PRIMARY_GROUPS, TALLY_TREE, canonicalGroupName, isBuiltinGroup, natureOf, tallyGroup } from '@/lib/tally-groups'
 
 export const dynamic = 'force-dynamic'
 
@@ -12,8 +12,15 @@ function cleanName(v: unknown): string {
   return String(v ?? '').trim().replace(/\s+/g, ' ')
 }
 
-// GET → every group (built-in Tally heads + user-defined), with how many
-// FinAccounts sit directly on each.
+// Store the Tally group's exact spelling, whatever case the client sent.
+function canonicalParent(v: unknown): string {
+  const p = cleanName(v)
+  return tallyGroup(p)?.name ?? PRIMARY_GROUPS.find(g => g.toLowerCase() === p.toLowerCase()) ?? p
+}
+
+// GET → Tally's 28 built-in groups (with `under` / `nature` / `pl`), the 5
+// legacy nature buckets (so ledgers parked on a bare bucket are counted), and
+// the user-defined groups, each with how many FinAccounts sit directly on it.
 export async function GET(request: NextRequest) {
   try {
     const pdb = getDbForRequest(request)
@@ -21,13 +28,20 @@ export async function GET(request: NextRequest) {
       pdb.finAccountGroup.findMany({ orderBy: [{ parent: 'asc' }, { name: 'asc' }] }),
       pdb.finAccount.groupBy({ by: ['group'], _count: { _all: true } }),
     ])
-    const countOf = new Map(counts.map(c => [c.group, c._count._all]))
-    const builtin = PRIMARY_GROUPS.flatMap(parent => [
-      { id: null, name: parent, parent: null, description: 'Primary group', builtin: true, accountCount: countOf.get(parent) || 0 },
-      ...builtinSubGroupsOf(parent).map(name => ({ id: null, name, parent, description: null, builtin: true, accountCount: countOf.get(name) || 0 })),
-    ])
-    const user = custom.map(g => ({ ...g, builtin: false, accountCount: countOf.get(g.name) || 0 }))
-    return NextResponse.json({ success: true, data: { builtin, custom: user } })
+    const countOf = new Map<string, number>()
+    for (const c of counts) {
+      // Tally aliases (e.g. Bank OCC A/c) count towards the head they stand for.
+      const key = canonicalGroupName(c.group)
+      countOf.set(key, (countOf.get(key) || 0) + c._count._all)
+    }
+    const builtin = TALLY_TREE.map(g => ({
+      id: null, name: g.name, under: g.under, nature: g.nature, pl: g.pl, description: null, accountCount: countOf.get(g.name) || 0,
+    }))
+    const buckets = PRIMARY_GROUPS.map(p => ({ name: p, accountCount: countOf.get(p) || 0 }))
+    const user = custom.map(g => ({
+      ...g, under: g.parent, nature: natureOf(g.parent), builtin: false, accountCount: countOf.get(g.name) || 0,
+    }))
+    return NextResponse.json({ success: true, data: { builtin, buckets, custom: user } })
   } catch (error) {
     console.error('Error fetching account groups:', error)
     return NextResponse.json({ success: false, error: 'Failed to fetch account groups' }, { status: 500 })
@@ -37,7 +51,8 @@ export async function GET(request: NextRequest) {
 async function validate(pdb: any, name: string, parent: string, selfId?: number) {
   if (!name) return 'Group name is required'
   if (name.length > 80) return 'Group name must be 80 characters or fewer'
-  if (!(PRIMARY_GROUPS as string[]).includes(parent)) return `Parent must be one of: ${PRIMARY_GROUPS.join(', ')}`
+  // Under: any of Tally's 28 groups, or (legacy rows) one of the 5 nature buckets.
+  if (!tallyGroup(parent) && !(PRIMARY_GROUPS as string[]).includes(parent)) return `"${parent}" is not a Tally group — choose one from the Under list`
   if (isBuiltinGroup(name)) return `"${name}" is a built-in Tally group`
   const clash = await pdb.finAccountGroup.findFirst({ where: { name: { equals: name, mode: 'insensitive' } } })
   if (clash && clash.id !== selfId) return `A group named "${clash.name}" already exists`
@@ -51,7 +66,7 @@ export async function POST(request: NextRequest) {
     const denied = await assertPermission(pdb, actorOf(request, body), 'GL_CREATE', { request, module: 'GL' })
     if (!denied.allowed) return NextResponse.json({ success: false, error: denied.reason || 'Not allowed to create account groups' }, { status: 403 })
     const name = cleanName(body.name)
-    const parent = cleanName(body.parent)
+    const parent = canonicalParent(body.parent)
     const error = await validate(pdb, name, parent)
     if (error) return NextResponse.json({ success: false, error }, { status: 400 })
     const record = await pdb.finAccountGroup.create({
@@ -75,7 +90,7 @@ export async function PUT(request: NextRequest) {
     const existing = await pdb.finAccountGroup.findUnique({ where: { id } })
     if (!existing) return NextResponse.json({ success: false, error: 'Account group not found' }, { status: 404 })
     const name = cleanName(body.name ?? existing.name)
-    const parent = cleanName(body.parent ?? existing.parent)
+    const parent = canonicalParent(body.parent ?? existing.parent)
     const error = await validate(pdb, name, parent, id)
     if (error) return NextResponse.json({ success: false, error }, { status: 400 })
 
