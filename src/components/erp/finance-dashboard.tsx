@@ -41,6 +41,7 @@ interface DashboardData {
 
 function fmtCr(n: number | undefined | null): string {
   const v = n ?? 0;
+  if (v < 0) return '-' + fmtCr(-v);
   if (v >= 10000000) return '₹' + (v / 10000000).toFixed(2) + ' Cr';
   if (v >= 100000) return '₹' + (v / 100000).toFixed(2) + ' L';
   if (v >= 1000) return '₹' + (v / 1000).toFixed(1) + 'K';
@@ -58,7 +59,7 @@ export default function FinancialHome() {
   async function load(showSpinner = false) {
     if (showSpinner) setRefreshing(true);
     try {
-      const res = await fetch('/api/finance-dashboard');
+      const res = await fetch('/api/finance-dashboard', { cache: 'no-store' });
       const json = await res.json();
       if (json.success) {
         setData(json.data);
@@ -75,11 +76,11 @@ export default function FinancialHome() {
     }
   }
 
-  // Initial load + auto-refresh every 1 hour (3600s). Refreshes immediately
+  // Initial load + auto-refresh every 60s. Refreshes immediately
   // whenever the Finance Assistant (or any data change) fires `finance:data-changed`.
   useEffect(() => {
     load();
-    const interval = setInterval(() => load(), 3600000);
+    const interval = setInterval(() => load(), 60000);
     const onDataChanged = () => load(false);
     window.addEventListener('finance:data-changed', onDataChanged);
     return () => {
@@ -98,7 +99,7 @@ export default function FinancialHome() {
   );
 
   const k = data.kpis;
-  const arOutstanding = k.accountsReceivablePending + k.accountsReceivableOverdue;
+  const arOutstanding = k.accountsReceivablePending;
   const kpis = [
     { label: 'Site Invoices', value: fmtCr(k.totalSiteInvoiceValue), icon: Receipt, change: `${k.totalSiteInvoiceCount} invoices`, isPositive: true },
     { label: 'Outstanding AR', value: fmtCr(arOutstanding), icon: TrendingDown, change: `${fmtCr(k.accountsReceivableOverdue)} overdue`, isPositive: k.accountsReceivableOverdue === 0 },
@@ -146,6 +147,7 @@ export default function FinancialHome() {
     ? (k.accountsReceivableReceived / (k.accountsReceivableReceived + k.accountsReceivablePending)) * 100 : 0;
 
   const summaryRows = [
+    { icon: Banknote, label: 'Cash Books (HO + Sites)', value: fmtCr(k.pettyCashBalance), right: `${fmtCr(k.pettyCashIn)} in · ${fmtCr(k.pettyCashOut)} out`, rightColor: k.pettyCashBalance < 0 ? '#ff3d3d' : '#00e676' },
     { icon: Receipt, label: 'Site Invoices', value: fmtCr(k.totalSiteInvoiceValue), right: `${k.totalSiteInvoiceCount} invoices`, rightColor: '#a78bfa' },
     { icon: Package, label: 'Purchase Orders', value: fmtCr(k.totalPOValue), right: `${k.openPOCount} open`, rightColor: '#f5a623' },
     { icon: Banknote, label: 'Payment Advices', value: fmtCr(k.totalPaymentAdvices), right: `${data.moduleCounts.paymentAdvices} advices`, rightColor: '#00d4ff' },

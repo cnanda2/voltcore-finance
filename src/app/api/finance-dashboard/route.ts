@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
+import { apBalance, apPaid, arBalance, arReceived, isOverdue } from '@/lib/outstanding'
+import { livePos } from '@/lib/rfq-evaluation'
 
 export const dynamic = 'force-dynamic'
 
@@ -35,12 +37,16 @@ export async function GET(request: NextRequest) {
     const raBills = mootBills    // ── Legacy KPIs ──
     const totalRevenue = arRecords.filter(r => r.status === 'Received').reduce((s, r) => s + r.totalAmount, 0)
     const totalInvoiced = arRecords.reduce((s, r) => s + r.totalAmount, 0)
-    const accountsReceivablePending = arRecords.filter(r => r.status === 'Pending' || r.status === 'Partially Received').reduce((s, r) => s + r.totalAmount, 0)
-    const accountsReceivableReceived = arRecords.filter(r => r.status === 'Received').reduce((s, r) => s + r.totalAmount, 0)
-    const accountsReceivableOverdue = arRecords.filter(r => r.status === 'Overdue').reduce((s, r) => s + r.totalAmount, 0)
-    const accountsPayablePending = apRecords.filter(r => r.status === 'Pending' || r.status === 'Partially Paid').reduce((s, r) => s + r.totalAmount, 0)
-    const accountsPayablePaid = apRecords.filter(r => r.status === 'Paid').reduce((s, r) => s + r.totalAmount, 0)
-    const accountsPayableOverdue = apRecords.filter(r => r.status === 'Overdue').reduce((s, r) => s + r.totalAmount, 0)
+    const sum = <T,>(rows: T[], of: (r: T) => number) => rows.reduce((s, r) => s + of(r), 0)
+    const openAr = arRecords.filter(r => arBalance(r) > 0)
+    const openAp = apRecords.filter(r => apBalance(r) > 0)
+    // "Pending" is everything still owed; "Overdue" is the part of it past its due date.
+    const accountsReceivablePending = sum(openAr, arBalance)
+    const accountsReceivableReceived = sum(arRecords, arReceived)
+    const accountsReceivableOverdue = sum(openAr.filter(r => isOverdue(r)), arBalance)
+    const accountsPayablePending = sum(openAp, apBalance)
+    const accountsPayablePaid = sum(apRecords, apPaid)
+    const accountsPayableOverdue = sum(openAp.filter(r => isOverdue(r)), apBalance)
     const totalBankBalance = bankAccounts.reduce((s, b) => s + b.balance, 0)
     const totalExpenses = journalEntries.filter(e => e.voucherType === 'Payment' || e.voucherType === 'Journal').reduce((s, e) => s + e.debit, 0)
     const totalExpensesPending = apRecords.filter(r => r.status === 'Pending').reduce((s, r) => s + r.totalAmount, 0)
@@ -63,9 +69,11 @@ export async function GET(request: NextRequest) {
     const pendingSiteInvoices = finInvoices.filter(i => i.status === 'Pending' || i.status === 'Partially Paid').length
 
     // ── Purchase Orders ──
-    const totalPOValueAll = purchaseOrders.reduce((s, p) => s + (p.totalAmount || 0), 0)
-    const openPOCount = purchaseOrders.filter(p => p.status !== 'Closed').length
-    const openPOValue = purchaseOrders.filter(p => p.status !== 'Closed').reduce((s, p) => s + (p.totalAmount || 0), 0)
+    const standingPOs = livePos(purchaseOrders)
+    const openPOs = standingPOs.filter(p => p.status !== 'Closed')
+    const totalPOValueAll = standingPOs.reduce((s, p) => s + (p.totalAmount || 0), 0)
+    const openPOCount = openPOs.length
+    const openPOValue = openPOs.reduce((s, p) => s + (p.totalAmount || 0), 0)
 
     // ── Active vendor/party count ──
     const activeVendorCount = parties.length
@@ -173,17 +181,16 @@ export async function GET(request: NextRequest) {
 
     // ── Alerts: real overdue AR/AP + due-soon AP + system alerts ──
     const fmtAmt = (n: number) => n >= 10000000 ? `₹${(n / 10000000).toFixed(2)} Cr` : n >= 100000 ? `₹${(n / 100000).toFixed(2)} L` : `₹${n.toLocaleString('en-IN')}`
-    const nowTs = Date.now()
-    const soon = nowTs + 7 * 86400000
+    const soon = Date.now() + 7 * 86400000
     const alertsList: { type: string; desc: string; amount: string; urgent: boolean }[] = []
-    for (const r of apRecords.filter(r => r.status === 'Overdue')) {
-      alertsList.push({ type: 'Overdue Payable', desc: `${r.vendor} — bill ${r.billNo} overdue`, amount: fmtAmt(r.totalAmount), urgent: true })
+    for (const r of openAp.filter(r => isOverdue(r))) {
+      alertsList.push({ type: 'Overdue Payable', desc: `${r.vendor} — bill ${r.billNo} overdue`, amount: fmtAmt(apBalance(r)), urgent: true })
     }
-    for (const r of arRecords.filter(r => r.status === 'Overdue')) {
-      alertsList.push({ type: 'Overdue Receivable', desc: `${r.client} — invoice ${r.invoiceNo} overdue`, amount: fmtAmt(r.totalAmount), urgent: true })
+    for (const r of openAr.filter(r => isOverdue(r))) {
+      alertsList.push({ type: 'Overdue Receivable', desc: `${r.client} — invoice ${r.invoiceNo} overdue`, amount: fmtAmt(arBalance(r)), urgent: true })
     }
-    for (const r of apRecords.filter(r => r.status === 'Pending' && r.dueDate && new Date(r.dueDate).getTime() <= soon && new Date(r.dueDate).getTime() >= nowTs)) {
-      alertsList.push({ type: 'Approaching Due', desc: `${r.vendor} — bill ${r.billNo} due soon`, amount: fmtAmt(r.totalAmount), urgent: false })
+    for (const r of openAp.filter(r => !isOverdue(r) && r.dueDate && new Date(r.dueDate).getTime() <= soon)) {
+      alertsList.push({ type: 'Approaching Due', desc: `${r.vendor} — bill ${r.billNo} due soon`, amount: fmtAmt(apBalance(r)), urgent: false })
     }
     for (const a of alerts.filter(a => !a.isRead).slice(0, 5)) {
       alertsList.push({ type: a.type, desc: a.title, amount: a.amount ? fmtAmt(Number(a.amount)) : '—', urgent: a.type === 'Overdue' || a.type === 'Critical' })
