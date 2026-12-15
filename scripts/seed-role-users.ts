@@ -1,5 +1,6 @@
 /**
- * Create the day-to-day operational logins: an Accountant and a Store Incharge.
+ * Create the day-to-day operational logins: an Accountant, a Store Incharge and
+ * a Site Incharge.
  *
  * Access has two layers, and each user gets both:
  *   1. Menu access  — an OrgRole in the superadmin DB whose moduleAccess decides
@@ -20,14 +21,19 @@
  *   item master upkeep. Cannot approve their own MRS/issues — the site's Site
  *   Manager does (SoD rule below).
  *
- * Both are linked to an Employee record so My Portal (attendance, leave,
+ * SITE INCHARGE (one site) — holds the existing SITE_MGR finance role from
+ *   scripts/seed-fin-rbac.ts. Approves the storekeeper's MRS, keeps the site's
+ *   petty cash book, and views stock and purchase orders. SITE_MGR rather than
+ *   CUSTODIAN because only a Site Manager may write site petty cash entries.
+ *
+ * All are linked to an Employee record so My Portal (attendance, leave,
  * payslips, My Cash Requests) works for them too.
  *
  * Passwords: generated once and appended to .env (git-ignored) as
- * ACCOUNTANT_USER_EMAIL/PASSWORD and STORE_INCHARGE_USER_EMAIL/PASSWORD.
+ * ACCOUNTANT_USER_*, STORE_INCHARGE_USER_* and SITE_INCHARGE_USER_* (EMAIL/PASSWORD).
  * Re-runs reuse those, so the script never rotates a password silently.
  *
- * Re-runnable. These roles are defined only here, so scripts/seed-fin-rbac.ts
+ * Re-runnable. ACCOUNTANT and STORE_INCHARGE are defined only here, so scripts/seed-fin-rbac.ts
  * (which resets bindings for the roles it lists) never touches them.
  *
  *   npx tsx scripts/seed-role-users.ts
@@ -120,6 +126,23 @@ const USERS = [
     },
     employee: { code: 'SI001', firstName: 'Manoj', lastName: 'Yadav', designation: 'Store Incharge', department: { name: 'Stores', code: 'STOR' }, homeSite: 'SITE-004', gender: 'Male', phone: '9000000102' },
   },
+  {
+    envKey: 'SITE_INCHARGE_USER',
+    email: 'site.incharge@voltcore.in',
+    roleCode: 'SITE_MGR',
+    // Same site as the Store Incharge, whose MRS this user approves.
+    siteCode: 'SITE-004' as string | null,
+    orgRole: {
+      // Not plain 'Site Incharge': seed-site-petty-cash-users.ts owns that name.
+      name: 'Site Incharge (Operations)', level: 35, color: '#00e676',
+      moduleAccess: [
+        'inventory', 'fin-petty-cash-site',
+        'procurement-material-tracking', 'procurement-po-register',
+        'self-service',
+      ].join(','),
+    },
+    employee: { code: 'SC001', firstName: 'Deepak', lastName: 'Singh', designation: 'Site Incharge', department: { name: 'Project Execution', code: 'PROJ' }, homeSite: 'SITE-004', gender: 'Male', phone: '9000000103' },
+  },
 ]
 
 const db = new PrismaClient({ datasources: { db: { url: process.env.DATABASE_URL! } } })
@@ -167,6 +190,13 @@ async function seedRoles() {
     })
   }
   console.log(`✓ ${SOD_RULES.length} SoD rules`)
+  // Roles owned by scripts/seed-fin-rbac.ts are used as they are, never changed here.
+  for (const { roleCode } of USERS) {
+    if (roleIds[roleCode]) continue
+    const role = await db.finRole.findUnique({ where: { code: roleCode } })
+    if (!role) throw new Error(`FinRole ${roleCode} missing — run scripts/seed-fin-rbac.ts first.`)
+    roleIds[roleCode] = role.id
+  }
   return roleIds
 }
 
@@ -185,17 +215,22 @@ async function main() {
 
   for (const u of USERS) {
     const e = u.employee
+    const fullName = `${e.firstName} ${e.lastName}`
 
     // Never take over someone else's employee code or login.
     const existingEmp = await db.employee.findUnique({ where: { employeeCode: e.code }, select: { id: true, email: true } })
     if (existingEmp && existingEmp.email && existingEmp.email !== u.email) {
       throw new Error(`Employee ${e.code} already belongs to ${existingEmp.email} — pick another code.`)
     }
-    const existingLogin = await sadb.tenantUser.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email: u.email } }, select: { employeeId: true } })
-    if (existingLogin && existingEmp && existingLogin.employeeId && existingLogin.employeeId !== existingEmp.id) {
+    const existingLogin = await sadb.tenantUser.findUnique({ where: { tenantId_email: { tenantId: tenant.id, email: u.email } }, select: { employeeId: true, name: true, orgRoleId: true } })
+    // Employee ids differ between tenant databases, so after the tenant is pointed at
+    // another DB a login this script made is recognised by its role and name instead.
+    const loginRole = existingLogin?.orgRoleId ? await sadb.orgRole.findUnique({ where: { id: existingLogin.orgRoleId }, select: { name: true } }) : null
+    const ownLogin = loginRole?.name === u.orgRole.name && existingLogin?.name === fullName
+    if (!ownLogin && existingLogin && existingEmp && existingLogin.employeeId && existingLogin.employeeId !== existingEmp.id) {
       throw new Error(`Login ${u.email} already exists for a different employee — refusing to overwrite it.`)
     }
-    if (existingLogin && !existingEmp) {
+    if (!ownLogin && existingLogin && !existingEmp) {
       throw new Error(`Login ${u.email} already exists but is not one this script created — refusing to overwrite it.`)
     }
 
@@ -223,7 +258,6 @@ async function main() {
       create: { employeeCode: e.code, dateOfJoining: new Date(), ...hr },
     })
 
-    const fullName = `${e.firstName} ${e.lastName}`
     const envEmail = `${u.envKey}_EMAIL`, envPass = `${u.envKey}_PASSWORD`
     const fresh = !process.env[envPass]
     const password = process.env[envPass] || newPassword()
