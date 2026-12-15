@@ -2322,3 +2322,31 @@ Stage Summary:
 - Operational P&L labeled non-statutory; GL-based P&L report remains to be built.
 
 ---
+Task ID: 48
+Agent: Main Agent
+Task: Site petty cash auto-fill, site-only cash access, Site Incharge login, Material Receipt print (2026-12-14 to 2026-12-15)
+
+Work Log:
+- Master Setup: removed Employee Master. It opened the HRMS employees screen, and a Master Setup grant also made the HRMS menu visible.
+- Material Receipt: added a print button on each row. The GRN slip covers every line with the same GRN number and uses the shared store print layout (62f434d).
+- Repo cleanup: replaced a real value in the migration guide with a placeholder and stopped tracking the generated finance Excel profile files; they stay local (b335d46).
+- Role users script: added a Site Incharge login for one site, using the existing SITE_MGR finance role. The script can now run again after the tenant is pointed at another database (3187382).
+- Site petty cash entry: choosing a job code fills in the site, site code and PO No. A sub-job without its own PO uses the parent job's PO. A login with one site has that site selected and locked (2540e7d).
+- HO petty cash: entries and documents are now limited to all-sites roles and tenant admins; roles limited to a site get a 403 (2540e7d).
+- Local setup only, not in git: the voltcore tenant and DATABASE_URL point at the erp_mockdemo demo database.
+
+Verification:
+- Type-check shows no errors in the changed petty cash and permission files. No production build or automated tests were run.
+- Site petty cash form checked in Chrome as the Site Incharge: site locked, only own-site jobs listed, PO filled for main jobs and sub-jobs. Multi-site logins were checked with sample data.
+- API checked as the Site Incharge: own-site book only; other-site saves and documents, and HO view, add and documents, return 403. Own-site save works; the test entry was deleted.
+- Not checked in a browser: Employee Master removal and the Material Receipt print button.
+
+Stage Summary:
+- Site logins work only with their own site's petty cash, and entries pick up site and PO from Job Master.
+- Committed and merged into local main; not yet pushed or deployed to the server.
+
+Still open:
+- Apply the same site limits to store registers (MRS, GRN, issues, returns, scrap) and the finance dashboard.
+- On the server: pull, prisma db push, build, restart, then run scripts/seed-role-users.ts.
+
+---
