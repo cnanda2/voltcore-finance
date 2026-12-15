@@ -249,7 +249,7 @@ You should see "Your database is now in sync with your Prisma schema" for both.
 
 ### 7.5 Seed the superadmin account
 
-This creates the superadmin login (everything else is managed through the UI):
+Set `SUPERADMIN_PASSWORD` in `.env` first (at least 12 characters). This creates the superadmin login (everything else is managed through the UI):
 
 ```bash
 bun run db:seed
@@ -259,7 +259,7 @@ You should see:
 ```
 ✅ SuperAdmin account created
    Email:    superadmin@voltcore.in
-   Password: REMOVED
+   Password: SUPERADMIN_PASSWORD from .env
 
 📋 Next steps:
    1. Login at /superadmin with the credentials above

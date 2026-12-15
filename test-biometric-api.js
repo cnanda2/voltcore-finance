@@ -1,22 +1,24 @@
 // Simple test script to verify biometric API credentials
-// Run with: node test-biometric-api.js
+// Set BIOMETRIC_CORPORATE_ID, BIOMETRIC_SITE67_USERNAME/PASSWORD and
+// BIOMETRIC_SITE68_USERNAME/PASSWORD in .env.
+// Run with: node --env-file=.env test-biometric-api.js
 
 const https = require('https');
 
 // Site 67 credentials
 const site67 = {
   name: 'Site 67',
-  corporateId: 'Sudhir567',
-  username: 'UA567',
-  password: 'REMOVED',
+  corporateId: process.env.BIOMETRIC_CORPORATE_ID,
+  username: process.env.BIOMETRIC_SITE67_USERNAME,
+  password: process.env.BIOMETRIC_SITE67_PASSWORD,
 };
 
 // Site 68 credentials
 const site68 = {
   name: 'Site 68',
-  corporateId: 'Sudhir567',
-  username: 'UA568',
-  password: 'REMOVED',
+  corporateId: process.env.BIOMETRIC_CORPORATE_ID,
+  username: process.env.BIOMETRIC_SITE68_USERNAME,
+  password: process.env.BIOMETRIC_SITE68_PASSWORD,
 };
 
 function testSite(site) {
@@ -26,8 +28,6 @@ function testSite(site) {
   const authString = `${site.corporateId}:${site.username}:${site.password}:true`;
   const authToken = Buffer.from(authString).toString('base64');
   
-  console.log(`Auth String: ${authString}`);
-  console.log(`Auth Token: ${authToken}`);
   
   // Test URL - using a recent date range
   const today = new Date();

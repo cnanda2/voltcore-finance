@@ -45,9 +45,9 @@ async function main() {
   console.log('Next: run existing seed (prisma/seed.ts) then backfill tenantId:')
   console.log(`  UPDATE Employee SET tenantId=(SELECT id FROM Tenant WHERE slug='${DEMO_SLUG}') WHERE tenantId IS NULL;`)
   console.log('Demo logins to publish on /pricing + /login:')
-  console.log('  admin@demo.in / REMOVED (admin)')
-  console.log('  manager@demo.in / REMOVED (manager)')
-  console.log('  staff@demo.in / REMOVED (staff)')
+  console.log('  admin@demo.in (admin)')
+  console.log('  manager@demo.in (manager)')
+  console.log('  staff@demo.in (staff)')
 }
 
 main()

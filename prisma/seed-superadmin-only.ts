@@ -3,6 +3,7 @@
  * Creates the superadmin login account.
  * Everything else (tenants, users, etc.) is managed through the superadmin UI.
  * 
+ * Set SUPERADMIN_PASSWORD in .env first (at least 12 characters).
  * Run: bun run db:seed
  */
 
@@ -18,13 +19,16 @@ async function main() {
 
   // Create the superadmin login account
   const superAdminEmail = 'admin@techpioneerhub.in'
-  const superAdminPassword = 'REMOVED'
+  const superAdminPassword = process.env.SUPERADMIN_PASSWORD || ''
 
   const existingSA = await superadminDb.superAdminUser.findUnique({
     where: { email: superAdminEmail },
   })
 
   if (!existingSA) {
+    if (superAdminPassword.length < 12) {
+      throw new Error('Set SUPERADMIN_PASSWORD (at least 12 characters) in .env before creating the superadmin login.')
+    }
     const hash = await bcrypt.hash(superAdminPassword, 12)
     await superadminDb.superAdminUser.create({
       data: {
@@ -36,11 +40,10 @@ async function main() {
     })
     console.log('✅ SuperAdmin account created')
     console.log(`   Email:    ${superAdminEmail}`)
-    console.log(`   Password: ${superAdminPassword}`)
+    console.log('   Password: SUPERADMIN_PASSWORD from .env')
   } else {
-    console.log('ℹ️  SuperAdmin account already exists')
+    console.log('ℹ️  SuperAdmin account already exists (password not changed)')
     console.log(`   Email:    ${superAdminEmail}`)
-    console.log(`   Password: ${superAdminPassword}`)
   }
 
   console.log('\n🎉 Seed complete!')

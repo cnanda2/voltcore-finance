@@ -1,12 +1,12 @@
 /**
  * Create one petty-cash site login per FinSite.
  *
- * Credentials are derived from the employee code + site name, so they are
- * reproducible and self-describing:
+ * The employee code and email are derived from the site; the password is random,
+ * saved once to .env (git-ignored) and reused on later runs:
  *
  *   employeeCode = "SI" + the numeric part of the siteCode   (SITE-004 → SI004)
  *   email        = <empcode>.<site-name-slug>@voltcore.in    (si004.balco-smelter-korba@voltcore.in)
- *   password     = <EMPCODE>@<site digits>                   (REMOVED)
+ *   password     = SITE_USER_<EMPCODE>_PASSWORD in .env      (SITE_USER_SI004_PASSWORD)
  *
  * What each site user gets:
  *   • tenant DB  — a Branch for the site, an Employee row (Site Incharge) and a
@@ -22,7 +22,8 @@
  *
  *   npx tsx scripts/seed-site-petty-cash-users.ts
  */
-import { readFileSync } from 'fs'
+import { readFileSync, appendFileSync } from 'fs'
+import { randomBytes } from 'crypto'
 import { join } from 'path'
 import { PrismaClient } from '@prisma/client'
 import { PrismaClient as SuperadminClient } from '../node_modules/@prisma/superadmin-client'
@@ -101,7 +102,12 @@ async function main() {
     const empCode = `SI${digits}`
     const siteSlug = slug(site.name)
     const email = `${empCode.toLowerCase()}.${siteSlug}@voltcore.in`
-    const password = `REMOVED`
+    const envPass = `SITE_USER_${empCode}_PASSWORD`
+    if (!process.env[envPass]) {
+      process.env[envPass] = randomBytes(12).toString('base64url')
+      appendFileSync(join(process.cwd(), '.env'), `\n${envPass}=${process.env[envPass]}\n`)
+    }
+    const password = process.env[envPass]!
     const name = `${site.name} Site Incharge`
 
     // 1. Branch mirroring the finance site (Employee.branchId is required).

@@ -14,7 +14,7 @@
  * /api/employee-self/cash-requests (own requests only). Approval stays with
  * finance users in Petty Cash › Cash Requests.
  *
- * Credentials:  email = <code>.test@voltcore.in   password = Test@<code>   (TE001 → REMOVED)
+ * Credentials:  email = <code>.test@voltcore.in, password = TEST_EMPLOYEE_<n>_PASSWORD from .env.
  *
  * Re-runnable: everything is upserted by its natural key.
  *
@@ -79,7 +79,7 @@ async function main() {
 
   const created: Array<{ site: string; code: string; name: string; email: string; password: string }> = []
 
-  for (const t of TEST_EMPLOYEES) {
+  for (const [i, t] of TEST_EMPLOYEES.entries()) {
     const site = await db.finSite.findUnique({ where: { siteCode: t.siteCode } })
     if (!site) throw new Error(`FinSite ${t.siteCode} not found.`)
 
@@ -91,7 +91,9 @@ async function main() {
     const desig = await db.designation.upsert({ where: { name: t.designation }, update: {}, create: { name: t.designation } })
 
     const email = `${t.code.toLowerCase()}.test@voltcore.in`
-    const password = `REMOVED`
+    const envPass = `TEST_EMPLOYEE_${i + 1}_PASSWORD`
+    const password = process.env[envPass]
+    if (!password) throw new Error(`Set ${envPass} in .env first.`)
     const name = `${t.firstName} ${t.lastName}`
 
     const hr = {
