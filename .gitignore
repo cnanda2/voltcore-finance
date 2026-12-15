@@ -123,3 +123,6 @@ superadmin_example/
 
 # Data backups written by scripts (financial data, never commit)
 backups/
+
+# Generated from real finance workbooks; keep local only
+analysis/finance_excels_profile.*

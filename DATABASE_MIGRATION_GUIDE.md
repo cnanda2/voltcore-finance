@@ -118,7 +118,7 @@ If you're migrating from your local Windows dev machine:
 
 ```powershell
 # On your Windows machine (in PowerShell)
-$env:PGPASSWORD='REMOVED'
+$env:PGPASSWORD='your-postgres-password'
 
 pg_dump -h localhost -U postgres -Fc erp_superadmin > C:\temp\erp_superadmin.dump
 pg_dump -h localhost -U postgres -Fc erp > C:\temp\erp.dump
