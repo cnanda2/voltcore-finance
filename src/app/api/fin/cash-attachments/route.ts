@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
-import { assertPermission, getPermittedSiteScope, hasPermission, isTenantAdmin } from '@/lib/fin-rbac'
+import { assertPermission, getPermittedSiteScope, hasAllSitesPermission, isTenantAdmin } from '@/lib/fin-rbac'
 import {
   MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_ENTRY, attachmentMimeFor, isInlineMime,
 } from '@/lib/cash-attachments'
@@ -50,6 +50,9 @@ async function denyRead(pdb: any, request: NextRequest, actor: string, entry: En
     const scope = await getPermittedSiteScope(pdb, actor, 'PETTYCASH_VIEW')
     if (!scope.allSites && !(siteCode && scope.siteCodes.includes(siteCode))) return fail('You may not view this site’s petty cash', 403)
   }
+  if (entry.book.kind === 'HO' && !isTenantAdmin(request) && !(await hasAllSitesPermission(pdb, actor, 'PETTYCASH_VIEW'))) {
+    return fail('HO petty cash is not available to site logins', 403)
+  }
   return null
 }
 
@@ -59,10 +62,10 @@ async function denyWrite(pdb: any, request: NextRequest, actor: string, entry: E
     if (isTenantAdmin(request)) return null
     if (!actor) return fail('You do not have permission to change HO petty cash documents', 403)
     const [create, edit] = await Promise.all([
-      hasPermission(pdb, actor, 'PETTYCASH_CREATE'),
-      hasPermission(pdb, actor, 'PETTYCASH_EDIT'),
+      hasAllSitesPermission(pdb, actor, 'PETTYCASH_CREATE'),
+      hasAllSitesPermission(pdb, actor, 'PETTYCASH_EDIT'),
     ])
-    return create.allowed || edit.allowed ? null : fail('You do not have permission to change HO petty cash documents', 403)
+    return create || edit ? null : fail('You do not have permission to change HO petty cash documents', 403)
   }
   const siteCode = entry.book.site?.siteCode ?? null
   const denied = await assertPermission(pdb, actor, 'PETTYCASH_EDIT', { request, module: MODULE, siteCode, entityId: String(entry.id) })

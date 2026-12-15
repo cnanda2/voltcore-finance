@@ -130,6 +130,27 @@ export async function getPermittedSiteScope(
 }
 
 /**
+ * Does the user hold the permission through an all-sites assignment? Head-office
+ * records belong to no site, so a role limited to one site must not reach them.
+ */
+export async function hasAllSitesPermission(db: PrismaClient, email: string, permissionCode: string): Promise<boolean> {
+  if (!email) return false
+  const readAction = ['VIEW', 'EXPORT'].includes(permissionCode.split('_').pop() || '')
+  const held = await db.finUserRole.findFirst({
+    where: {
+      userEmail: email, isActive: true, siteCode: null,
+      role: {
+        isActive: true,
+        ...(readAction ? {} : { readOnly: false }),
+        permissions: { some: { permission: { code: permissionCode } } },
+      },
+    },
+    select: { id: true },
+  })
+  return !!held
+}
+
+/**
  * Every site the user is assigned to, across all their roles and regardless of
  * permission — i.e. "the sites this account belongs to".
  *

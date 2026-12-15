@@ -24,7 +24,7 @@ import { CashAttachmentsField, uploadCashAttachments } from './cash-attachments-
  */
 
 interface Site { id: number; siteCode: string; name: string }
-interface Job { id: number; jobCode: string; siteId: number; description?: string | null; site?: { siteCode: string; name: string } | null; po?: { poNo: string } | null }
+interface Job { id: number; jobCode: string; siteId: number; description?: string | null; site?: { siteCode: string; name: string } | null; po?: { poNo: string } | null; parent?: { jobCode: string } | null }
 interface Entry {
   id: number; voucherNo: string; date: string; type: string; category: string | null; amount: number; paymentMode: string | null;
   description: string; siteId: number | null; jobCode: string | null; referenceNo: string | null; remarks: string | null;
@@ -129,8 +129,18 @@ export default function FinSitePettyCash() {
   const jobDesc = useMemo(() => new Map(jobs.map(j => [j.jobCode, j.description || ''])), [jobs]);
   // Job Code → PO No. and Job Details as kept in Master Setup › Jobs (PO-wise).
   const jobMaster = useMemo(() => new Map(jobs.map(j => [j.jobCode, { poNo: j.po?.poNo || '', details: j.description || '', siteCode: j.site?.siteCode || '' }])), [jobs]);
-  /** PO No. for an entry: the job's linked PO in Job Master, else the PO typed or imported on the entry, else NA. */
-  const poFor = (e: { jobCode: string | null; referenceNo: string | null }) => (e.jobCode && jobMaster.get(e.jobCode)?.poNo) || e.referenceNo || 'NA';
+  /** A sub-job with no PO of its own runs under the PO of the nearest parent job that has one. */
+  const parentPo = useMemo(() => {
+    const byCode = new Map(jobs.map(j => [j.jobCode, j]));
+    return (code: string) => {
+      const seen = new Set<string>();
+      let job = byCode.get(code);
+      while (job && !job.po?.poNo && !seen.has(job.jobCode)) { seen.add(job.jobCode); job = job.parent ? byCode.get(job.parent.jobCode) : undefined; }
+      return job?.po?.poNo || '';
+    };
+  }, [jobs]);
+  /** PO No. for an entry: the job's linked PO in Job Master, else the PO typed or imported on the entry, else the parent job's PO, else NA. */
+  const poFor = (e: { jobCode: string | null; referenceNo: string | null }) => (e.jobCode && jobMaster.get(e.jobCode)?.poNo) || e.referenceNo || (e.jobCode && parentPo(e.jobCode)) || 'NA';
   const siteRows = useMemo(() => (siteFilter === ALL ? entries : entries.filter(e => String(e.siteId) === siteFilter)), [entries, siteFilter]);
 
   const period = useMemo(
@@ -182,7 +192,7 @@ export default function FinSitePettyCash() {
   };
   const openEdit = (e: Entry) => { setDocs([]); resetValidation(); setForm({
     id: e.id, siteId: String(e.siteId ?? ''), date: day(e.date), type: e.type, category: e.type === SPENT ? e.category || '' : '', jobCode: e.jobCode || '',
-    referenceNo: e.referenceNo || '', paymentMode: e.paymentMode || 'Cash', amount: String(e.amount), description: e.description, remarks: e.remarks || '',
+    referenceNo: e.referenceNo || (e.jobCode ? parentPo(e.jobCode) : ''), paymentMode: e.paymentMode || 'Cash', amount: String(e.amount), description: e.description, remarks: e.remarks || '',
   }); };
 
   const save = async () => {
@@ -293,7 +303,14 @@ export default function FinSitePettyCash() {
   const inp = 'vc-input text-[12px] w-full';
   const lbl = 'block text-[10px] font-semibold text-[#8899aa] uppercase mb-1';
   const th = 'text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap';
-  const formJobs = form ? jobs.filter(j => String(j.siteId) === form.siteId) : [];
+  // With no site chosen yet, every job the user may book to is offered; picking one fills in its site.
+  const formJobs = form ? jobs.filter(j => (form.siteId ? String(j.siteId) === form.siteId : writableSites.some(s => s.id === j.siteId))) : [];
+  const onlySite = writableSites.length === 1 && form?.siteId === String(writableSites[0].id);
+  const pickJob = (code: string) => {
+    if (!form) return;
+    const job = jobs.find(j => j.jobCode === code);
+    setForm({ ...form, jobCode: code, siteId: job ? String(job.siteId) : form.siteId, referenceNo: code ? parentPo(code) : '' });
+  };
   const periodName = periodMode === 'custom' ? (customStart && customEnd ? `${day(customStart)} to ${day(customEnd)}` : 'Custom range') : 'All time';
   const multiSite = siteFilter === ALL && new Set(entries.map(e => e.siteId)).size > 1;
 
@@ -306,8 +323,8 @@ export default function FinSitePettyCash() {
           <p className="text-[11px] text-[#5a6878]">Petty Cash › Site Petty Cash</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <select value={siteFilter} onChange={e => setSiteFilter(e.target.value)} className={sel} aria-label="Site">
-            <option value={ALL}>All sites</option>
+          <select value={siteFilter} onChange={e => setSiteFilter(e.target.value)} disabled={sites.length === 1 && entrySites !== 'all'} className={sel} aria-label="Site">
+            {(sites.length !== 1 || entrySites === 'all') && <option value={ALL}>All sites</option>}
             {sites.map(s => <option key={s.id} value={String(s.id)}>{s.siteCode} — {s.name}</option>)}
           </select>
           <select value={periodMode} onChange={e => setPeriodMode(e.target.value as 'all' | 'custom')} className={sel} aria-label="Period">
@@ -448,8 +465,8 @@ export default function FinSitePettyCash() {
                   <button key={v} type="button" onClick={() => setForm({ ...form, type: v })} className={`flex-1 rounded-md py-1.5 text-[12px] ${form.type === v ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa]'}`}>{label}</button>
                 ))}
               </div>
-              <div><label className={lbl}>Site *</label>
-                <select data-field="siteId" value={form.siteId} onChange={e => setForm({ ...form, siteId: e.target.value, jobCode: '' })} onBlur={() => touch('siteId')} className={`${inp} ${fieldBorderError(showErr('siteId'))}`}>
+              <div><label className={lbl}>Site * {onlySite && <span className="normal-case text-[#5a6878]">· from your login</span>}</label>
+                <select data-field="siteId" value={form.siteId} disabled={onlySite} onChange={e => setForm({ ...form, siteId: e.target.value, jobCode: '', referenceNo: form.jobCode ? '' : form.referenceNo })} onBlur={() => touch('siteId')} className={`${inp} ${onlySite ? 'opacity-70' : ''} ${fieldBorderError(showErr('siteId'))}`}>
                   <option value="">Select site</option>{writableSites.map(s => <option key={s.id} value={String(s.id)}>{s.siteCode} — {s.name}</option>)}
                 </select><FieldError message={showErr('siteId')} /></div>
               <div><label className={lbl}>Date *</label><input data-field="date" type="date" max={todayStr()} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} onBlur={() => touch('date')} className={`${inp} ${fieldBorderError(showErr('date'))}`} /><FieldError message={showErr('date')} /></div>
@@ -460,15 +477,16 @@ export default function FinSitePettyCash() {
                   </select><FieldError message={showErr('category')} /></div>
               )}
               <div><label className={lbl}>Job code {form.type === SPENT ? '*' : '(optional)'}</label>
-                <select data-field="jobCode" value={form.jobCode} onChange={e => { const code = e.target.value; setForm({ ...form, jobCode: code, referenceNo: (code && jobMaster.get(code)?.poNo) || (code ? '' : form.referenceNo) }); }} onBlur={() => touch('jobCode')} className={`${inp} ${fieldBorderError(showErr('jobCode'))}`} disabled={!form.siteId}>
-                  <option value="">{form.siteId ? (formJobs.length ? 'Select job' : 'No jobs at this site') : 'Select a site first'}</option>
-                  {formJobs.map(j => <option key={j.id} value={j.jobCode}>{j.jobCode}{j.description ? ` — ${j.description}` : ''}</option>)}
+                <select data-field="jobCode" value={form.jobCode} onChange={e => pickJob(e.target.value)} onBlur={() => touch('jobCode')} className={`${inp} ${fieldBorderError(showErr('jobCode'))}`}>
+                  <option value="">{formJobs.length ? 'Select job' : form.siteId ? 'No jobs at this site' : 'No jobs at your sites'}</option>
+                  {formJobs.map(j => <option key={j.id} value={j.jobCode}>{j.jobCode}{form.siteId ? '' : ` · ${j.site?.siteCode ?? ''}`}{j.description ? ` — ${j.description}` : ''}</option>)}
                 </select><FieldError message={showErr('jobCode')} /></div>
               {(() => {
                 const m = form.jobCode ? jobMaster.get(form.jobCode) : undefined;
                 const site = writableSites.find(s => String(s.id) === form.siteId);
+                const fromParent = !m?.poNo && !!form.jobCode && !!form.referenceNo && form.referenceNo === parentPo(form.jobCode);
                 return <>
-                  <div><label className={lbl}>PO No {m?.poNo && <span className="normal-case text-[#5a6878]">· from Job Master</span>}</label>
+                  <div><label className={lbl}>PO No {m?.poNo && <span className="normal-case text-[#5a6878]">· from Job Master</span>}{fromParent && <span className="normal-case text-[#5a6878]">· from the parent job</span>}</label>
                     <input data-field="referenceNo" value={m?.poNo || form.referenceNo} readOnly={!!m?.poNo} onChange={e => setForm({ ...form, referenceNo: e.target.value })} onBlur={() => touch('referenceNo')} placeholder={form.jobCode ? 'NA — no PO linked to this job' : 'NA'} className={`${inp} ${m?.poNo ? 'opacity-70' : ''} ${fieldBorderError(showErr('referenceNo'))}`} /><FieldError message={showErr('referenceNo')} /></div>
                   <div><label className={lbl}>Site Code</label><input value={site?.siteCode ?? ''} readOnly placeholder="From the site" className={`${inp} opacity-70`} /></div>
                   <div className="col-span-2"><label className={lbl}>Job Details <span className="normal-case text-[#5a6878]">· from Job Master</span></label><input value={m?.details ?? ''} readOnly placeholder={form.jobCode ? 'No description in Job Master' : 'Choose a job code'} className={`${inp} opacity-70`} /></div>

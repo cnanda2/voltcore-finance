@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
-import { assertPermission, hasPermission, isTenantAdmin } from '@/lib/fin-rbac'
+import { assertPermission, hasAllSitesPermission, isTenantAdmin } from '@/lib/fin-rbac'
 import { nextPrefixedCode } from '@/lib/auto-number'
 import { CREDIT, checkHoEntry, toHoEntries, type HoRecord } from '@/lib/ho-petty-cash'
 import { hoBook, headId, jobRef, poRef, siteTag, ENTRY_INCLUDE, flatten } from '@/lib/cash-book'
@@ -14,21 +14,22 @@ const actorFor = (request: NextRequest, body?: any) =>
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10)
 
-/** HO petty cash is managed by Finance/Director and read by anyone with the view permission. */
+/** HO petty cash is managed by Finance/Director and read by all-sites roles; a role limited to one site has no access. */
 async function canWrite(pdb: any, request: NextRequest, actor: string): Promise<boolean> {
   if (isTenantAdmin(request)) return true
   if (!actor) return false
   const [create, edit] = await Promise.all([
-    hasPermission(pdb, actor, 'PETTYCASH_CREATE'),
-    hasPermission(pdb, actor, 'PETTYCASH_EDIT'),
+    hasAllSitesPermission(pdb, actor, 'PETTYCASH_CREATE'),
+    hasAllSitesPermission(pdb, actor, 'PETTYCASH_EDIT'),
   ])
-  return create.allowed || edit.allowed
+  return create || edit
 }
 
 async function guardRead(pdb: any, request: NextRequest, actor: string) {
   if (isTenantAdmin(request)) return null
   const denied = await assertPermission(pdb, actor, 'PETTYCASH_VIEW', { request, module: MODULE })
   if (!denied.allowed) return fail(denied.reason || 'Not allowed', 403)
+  if (!(await hasAllSitesPermission(pdb, actor, 'PETTYCASH_VIEW'))) return fail('HO petty cash is not available to site logins', 403)
   return null
 }
 
