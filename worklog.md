@@ -2377,3 +2377,22 @@ Still open:
 - Server: pull, npx prisma db push (stop on any data-loss warning), the usual update and build, then npx tsx scripts/seed-site-cash-users.ts and, after checking its dry run, --apply once the client's details are in.
 
 ---
+Task ID: 50
+Agent: Main Agent
+Task: HO fund transfers not reaching the site petty cash (GAP / Aditya Aluminium Lapanga, BALCO) (2026-12-19)
+
+Work Log:
+- Cause: HO staff record a transfer in the HO cash book as SITE FUND tagged with the site. That entry stayed in the HO book; only the Fund Allocations tab reached a site. Also the GAP book and the BALCO -> SITE-004 link are created only by scripts/seed-site-cash-users.ts, which had not run, and the server is not updated yet.
+- A new HO SITE FUND (Debit) entry whose Site tag (or, with no Site, its Category's usual site) has a site cash book now becomes a Pending allocation to that book: GAP -> GAP book, BALCO -> SITE-004 via hoSiteId. The form says so, shows the next FT number, and the save message names the site. Sites without a book (HILTI, ATMASTCO) keep plain HO entries. Editing an entry into such a SITE FUND is refused; old SITE FUND entries can still be corrected (049b347, f2dfb1d).
+- FinCashTransfer.paymentMode (default CASH): the HO mode is carried to both entries; the allocation form has a Mode field. Book names show in the allocation list (GAP: "Aditya Aluminium, Lapanga (GAP)").
+- seed-site-cash-users.ts --books-only creates the sites, books and HO tags without logins.
+
+Verification:
+- Type-check and ESLint clean on changed files.
+- Throwaway copies of erp_finance_dev / erp_superadmin (since dropped), with a throwaway SITE-004 Site Manager login: 20 new API checks passed (Rs 5,000 SITE FUND for ADITYA ALUMINIUM LAPANGA / GAP reaches GAP as pending, GAP accepts, GAP +5,000, HO -5,000, mode UPI on both; BALCO tag reaches SITE-004 and only its manager can accept; category-only routing; HILTI and other heads stay HO entries; edit rules; allocation mode). Earlier 37 allocation checks re-run: all pass. Chrome: hint, FT number in the form matching the saved one, listing under Fund Allocations.
+- Local tenant DBs (erp_mockdemo, erp_upasana) pushed with push-schema-all-tenants.mjs, no data-loss warnings.
+
+Still open:
+- Server: deploy, prisma db push, then seed-site-cash-users.ts --books-only --apply (now), and the full run once the client sends the people's details. Accepting needs the site's Site Manager login.
+
+---
