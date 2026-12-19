@@ -27,16 +27,20 @@ function compareValues(a: unknown, b: unknown): number {
  * searchable string. Returns the current page slice plus paging/sort state.
  * Click any column via `toggleSort(key, accessor)` (see `SortableTh` below)
  * to sort by it — click again to reverse, a third click clears the sort.
+ * `initialSort` is the order shown first (e.g. newest first); `resetSort` and
+ * a cleared sort go back to it, and `isDefaultSort` tells whether it is in use.
  */
 export function useTableControls<T>(
   records: T[],
   toSearchText: (r: T) => string,
   initialPageSize = 10,
+  initialSort?: SortState<T>,
 ) {
   const [search, setSearchState] = useState('');
   const [page, setPageState] = useState(1);
   const [pageSize, setPageSizeState] = useState(initialPageSize);
-  const [sort, setSort] = useState<SortState<T>>({ key: null, dir: 'asc' });
+  const [defaultSort] = useState<SortState<T>>(() => initialSort ?? { key: null, dir: 'asc' });
+  const [sort, setSort] = useState<SortState<T>>(defaultSort);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -55,14 +59,16 @@ export function useTableControls<T>(
     setSort((prev) => {
       if (prev.key !== key) return { key, dir: 'asc', accessor };
       if (prev.dir === 'asc') return { key, dir: 'desc', accessor };
-      return { key: null, dir: 'asc' }; // third click clears
+      return defaultSort.key === key ? { key, dir: 'asc', accessor } : defaultSort; // third click clears
     });
-  }, []);
+  }, [defaultSort]);
 
   /** Set an explicit sort direction (or clear it with `null`) — used by column menus. */
   const setSortTo = useCallback((key: string, dir: 'asc' | 'desc' | null, accessor: (r: T) => unknown) => {
-    setSort(dir ? { key, dir, accessor } : { key: null, dir: 'asc' });
-  }, []);
+    setSort(dir ? { key, dir, accessor } : defaultSort);
+  }, [defaultSort]);
+  const resetSort = useCallback(() => setSort(defaultSort), [defaultSort]);
+  const isDefaultSort = sort.key === defaultSort.key && (!sort.key || sort.dir === defaultSort.dir);
 
   const total = sorted.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -79,7 +85,7 @@ export function useTableControls<T>(
   const setSearch = (v: string) => { setSearchState(v); setPageState(1); };
   const setPageSize = (n: number) => { setPageSizeState(n); setPageState(1); };
 
-  return { search, setSearch, page: currentPage, setPage: setPageState, pageSize, setPageSize, filtered, pageItems, total, totalPages, from, to, sort, toggleSort, setSortTo };
+  return { search, setSearch, page: currentPage, setPage: setPageState, pageSize, setPageSize, filtered, pageItems, total, totalPages, from, to, sort, toggleSort, setSortTo, resetSort, isDefaultSort };
 }
 
 /**

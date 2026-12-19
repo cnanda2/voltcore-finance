@@ -1,6 +1,6 @@
 'use client';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { MapPin, Plus, Pencil, Trash2, Loader2, Download, Upload, AlertTriangle, LayoutDashboard, BookOpen, Wallet, Eye } from 'lucide-react';
+import { MapPin, Plus, Pencil, Trash2, Loader2, Download, Upload, AlertTriangle, LayoutDashboard, BookOpen, Wallet, Eye, BarChart3, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTheme } from 'next-themes';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
@@ -14,6 +14,9 @@ import { generateExcelFile } from '@/lib/site-petty-cash-excel';
 import SitePettyCashImport from './fin-site-petty-cash-import';
 import PettyCashAnalytics, { type CashRow, type Breakdown } from './petty-cash-analytics';
 import { CashAttachmentsField, uploadCashAttachments } from './cash-attachments-field';
+import { ALL_TIME, PeriodControl, inRange, openingBefore, periodLabel, periodRange, periodSlug, type Period } from './petty-cash-period';
+import { PENDING, SitePendingAllocations, useCashTransfers } from './petty-cash-transfers';
+import PettyCashReport, { type ReportRow } from './petty-cash-report';
 
 /**
  * Site Petty Cash — each site's cash book: money received at the site and
@@ -28,7 +31,7 @@ interface Job { id: number; jobCode: string; siteId: number; description?: strin
 interface Entry {
   id: number; voucherNo: string; date: string; type: string; category: string | null; amount: number; paymentMode: string | null;
   description: string; siteId: number | null; jobCode: string | null; referenceNo: string | null; remarks: string | null;
-  balance: number; site: Site | null;
+  balance: number; site: Site | null; transferNo: string | null;
 }
 interface FormState { id?: number; siteId: string; date: string; type: string; category: string; jobCode: string; referenceNo: string; paymentMode: string; amount: string; description: string; remarks: string }
 
@@ -45,12 +48,8 @@ const todayStr = () => new Date().toLocaleDateString('en-CA');
 const signed = (e: Entry) => (e.type === RECEIVED ? e.amount : -e.amount);
 const blankForm = (siteId: string): FormState => ({ siteId, date: todayStr(), type: SPENT, category: '', jobCode: '', referenceNo: '', paymentMode: 'Cash', amount: '', description: '', remarks: '' });
 
-const isInDateRange = (dateStr: string, start: string, end: string) => {
-  const d = new Date(dateStr).getTime();
-  const s = new Date(start).getTime();
-  const e = new Date(end).getTime();
-  return d >= s && d <= e;
-};
+/** Newest first by default; ties by entry order, so the running balance reads bottom-up. */
+const NEWEST_FIRST = { key: 'date', dir: 'desc' as const, accessor: (e: Entry) => `${day(e.date)}|${String(e.id).padStart(10, '0')}` };
 
 async function api(method: string, body?: unknown, query = '') {
   const res = await fetch(`/api/fin/site-petty-cash${query}`, {
@@ -79,12 +78,12 @@ export default function FinSitePettyCash() {
   const [sites, setSites] = useState<Site[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'dashboard' | 'book'>('dashboard');
+  const [tab, setTab] = useState<'dashboard' | 'book' | 'report'>('dashboard');
   const [siteFilter, setSiteFilter] = useState(ALL);
-  const [periodMode, setPeriodMode] = useState<'all' | 'custom'>('all');
+  const [periodSel, setPeriodSel] = useState<Period>(ALL_TIME);
   const [groupBy, setGroupBy] = useState<'week' | 'month' | 'year'>('month');
-  const [customStart, setCustomStart] = useState('');
-  const [customEnd, setCustomEnd] = useState('');
+  const [nextVoucher, setNextVoucher] = useState('');
+  const transfers = useCashTransfers();
   const [form, setForm] = useState<FormState | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Entry | null>(null);
@@ -143,14 +142,15 @@ export default function FinSitePettyCash() {
   const poFor = (e: { jobCode: string | null; referenceNo: string | null }) => (e.jobCode && jobMaster.get(e.jobCode)?.poNo) || e.referenceNo || (e.jobCode && parentPo(e.jobCode)) || 'NA';
   const siteRows = useMemo(() => (siteFilter === ALL ? entries : entries.filter(e => String(e.siteId) === siteFilter)), [entries, siteFilter]);
 
-  const period = useMemo(
-    () => (periodMode === 'custom' && customStart && customEnd ? siteRows.filter(e => isInDateRange(e.date, customStart, customEnd)) : siteRows),
-    [siteRows, periodMode, customStart, customEnd],
+  const range = useMemo(() => periodRange(periodSel), [periodSel]);
+  const period = useMemo(() => siteRows.filter(e => inRange(e.date, range)), [siteRows, range]);
+  const opening = useMemo(() => openingBefore(siteRows, range, signed), [siteRows, range]);
+  // HO allocations waiting for this site's answer: shown as in transit, not yet in the balance.
+  const pending = useMemo(
+    () => transfers.transfers.filter(t => t.status === PENDING && (siteFilter === ALL || String(t.siteId) === siteFilter)),
+    [transfers.transfers, siteFilter],
   );
-  const opening = useMemo(
-    () => (periodMode === 'custom' && customStart ? siteRows.filter(e => new Date(e.date) < new Date(customStart)).reduce((t, e) => t + signed(e), 0) : 0),
-    [siteRows, periodMode, customStart],
-  );
+  const inTransit = pending.reduce((n, t) => n + t.amount, 0);
   const received = period.filter(e => e.type === RECEIVED).reduce((t, e) => t + e.amount, 0);
   const spentRows = period.filter(e => e.type === SPENT);
   const spent = spentRows.reduce((t, e) => t + e.amount, 0);
@@ -177,13 +177,24 @@ export default function FinSitePettyCash() {
   const bookRows = useMemo(() => period.filter(e => (Object.keys(colFilter) as ColKey[]).every(k => !colFilter[k].length || colFilter[k].includes(colValue(e, k)))), [period, colFilter, jobMaster, jobDesc]);
   const colFiltered = Object.values(colFilter).some(v => v.length > 0);
   const setCol = (k: ColKey) => (values: string[]) => setColFilter(f => ({ ...f, [k]: values }));
-  const tc = useTableControls(bookRows, e => `${e.voucherNo} ${e.description} ${e.category ?? ''} ${e.jobCode ?? ''} ${e.referenceNo ?? ''} ${e.remarks ?? ''} ${e.paymentMode ?? ''}`, 25);
+  const tc = useTableControls(bookRows, e => `${e.voucherNo} ${e.description} ${e.category ?? ''} ${e.jobCode ?? ''} ${e.referenceNo ?? ''} ${e.remarks ?? ''} ${e.paymentMode ?? ''}`, 25, NEWEST_FIRST);
 
   // Field rules run on every change; a field's message shows once it was left or Save was pressed.
   const errors: FieldErrors<SiteField> = useMemo(() => (form ? validateSiteForm(form, jobs) : {}), [form, jobs]);
   const showErr = (f: SiteField) => ((submitted || touched.includes(f)) ? errors[f] : undefined);
   const touch = (f: string) => setTouched(t => (t.includes(f) ? t : [...t, f]));
   const resetValidation = () => { setTouched([]); setSubmitted(false); };
+
+  // The voucher number a new entry will get, shown while the form is open; the save confirms it.
+  const newEntryKey = form && !form.id && form.siteId ? `${form.date}|${form.siteId}` : '';
+  useEffect(() => {
+    setNextVoucher('');
+    if (!newEntryKey) return;
+    const [date, siteId] = newEntryKey.split('|');
+    let live = true;
+    api('GET', undefined, `?nextVoucher=${encodeURIComponent(date)}&siteId=${siteId}`).then(j => { if (live) setNextVoucher(j.voucherNo || ''); }).catch(() => {});
+    return () => { live = false; };
+  }, [newEntryKey]);
 
   const openCreate = () => {
     setDocs([]);
@@ -227,7 +238,7 @@ export default function FinSitePettyCash() {
   };
 
   // Only rows this user may change can be selected; the selection follows the current filters and search.
-  const selectable = tc.filtered.filter(e => canWrite(e.site?.siteCode));
+  const selectable = tc.filtered.filter(e => canWrite(e.site?.siteCode) && !e.transferNo);
   const chosen = selectable.filter(e => selected.has(e.id));
   const allChosen = selectable.length > 0 && chosen.length === selectable.length;
   const toggle = (id: number) => setSelected(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next; });
@@ -272,7 +283,7 @@ export default function FinSitePettyCash() {
   const exportExcel = async () => {
     if (!period.length) { toast.error('Nothing to export for this selection'); return; }
     try {
-      const filename = `site-petty-cash-${siteFilter === ALL ? 'all-sites' : sites.find(s => String(s.id) === siteFilter)?.siteCode}-${periodMode === 'custom' && customStart && customEnd ? `${customStart}_to_${customEnd}` : 'all-time'}.xlsx`;
+      const filename = `site-petty-cash-${siteFilter === ALL ? 'all-sites' : sites.find(s => String(s.id) === siteFilter)?.siteCode}-${periodSlug(periodSel)}.xlsx`;
       await generateExcelFile(
         period.map(e => ({
           date: day(e.date),
@@ -311,8 +322,20 @@ export default function FinSitePettyCash() {
     const job = jobs.find(j => j.jobCode === code);
     setForm({ ...form, jobCode: code, siteId: job ? String(job.siteId) : form.siteId, referenceNo: code ? parentPo(code) : '' });
   };
-  const periodName = periodMode === 'custom' ? (customStart && customEnd ? `${day(customStart)} to ${day(customEnd)}` : 'Custom range') : 'All time';
+  const periodName = periodLabel(periodSel);
   const multiSite = siteFilter === ALL && new Set(entries.map(e => e.siteId)).size > 1;
+  const scopeName = siteFilter === ALL ? 'All sites' : sites.find(s => String(s.id) === siteFilter)?.name || 'Site';
+  const reportRows: ReportRow[] = spentRows.map(e => ({
+    id: e.id, date: e.date, voucherNo: e.voucherNo, head: e.category || '', amount: e.amount,
+    job: e.jobCode || '', po: e.jobCode || e.referenceNo ? poFor(e) : '', place: e.site?.siteCode || '', description: e.description,
+  }));
+  // The opening balance row sits where the period starts: top when oldest first, bottom when newest first.
+  const showOpening = !!range.start && !multiSite && tc.sort.key === 'date' && !colFiltered && !tc.search;
+  const openingAtTop = showOpening && tc.sort.dir === 'asc' && tc.page === 1;
+  const openingAtBottom = showOpening && tc.sort.dir === 'desc' && tc.page === tc.totalPages;
+  const openingRow = (
+    <tr className="bg-[#0f1318]/50"><td colSpan={readOnly ? 9 : 10} className="px-3 py-2 font-semibold text-[#8899aa]">Opening balance</td><td className={`px-3 py-2 text-right font-mono ${opening < 0 ? 'text-[#ff3d3d]' : 'text-[#e2e8f0]'}`}>{inr(opening)}</td><td colSpan={2} /></tr>
+  );
 
   return (
     <div className="space-y-4 p-6">
@@ -327,18 +350,9 @@ export default function FinSitePettyCash() {
             {(sites.length !== 1 || entrySites === 'all') && <option value={ALL}>All sites</option>}
             {sites.map(s => <option key={s.id} value={String(s.id)}>{s.siteCode} — {s.name}</option>)}
           </select>
-          <select value={periodMode} onChange={e => setPeriodMode(e.target.value as 'all' | 'custom')} className={sel} aria-label="Period">
-            <option value="all">All time</option>
-            <option value="custom">Custom range…</option>
-          </select>
-          {periodMode === 'custom' && (
-            <div className="flex gap-1">
-              <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className={sel} placeholder="From" title="Start date" />
-              <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className={sel} placeholder="To" title="End date" />
-            </div>
-          )}
+          <PeriodControl value={periodSel} onChange={setPeriodSel} className={sel} />
           <div className="flex rounded-lg border border-[#252e3a] p-0.5">
-            {([['dashboard', 'Dashboard', LayoutDashboard], ['book', 'Cash Book', BookOpen]] as const).map(([key, label, Icon]) => (
+            {([['dashboard', 'Dashboard', LayoutDashboard], ['book', 'Cash Book', BookOpen], ['report', 'Report', BarChart3]] as const).map(([key, label, Icon]) => (
               <button key={key} onClick={() => setTab(key)} className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] ${tab === key ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa] hover:text-[#e2e8f0]'}`}><Icon size={12} />{label}</button>
             ))}
           </div>
@@ -349,13 +363,21 @@ export default function FinSitePettyCash() {
           <button onClick={exportExcel} className="vc-btn-ghost flex items-center gap-1.5"><Download size={13} /> Export</button>        </div>
       </div>
 
+      <SitePendingAllocations pending={pending} canDecide={transfers.canDecide} onDone={async () => { await Promise.all([transfers.reload(), load()]); }} />
+
       {tab === 'book' && (
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={periodMode === 'custom' && customStart ? 'Cash in hand at period start' : 'Start of the cash book'} />
+        <div className={`grid grid-cols-2 gap-3 ${inTransit > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
+          <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={range.start ? 'Cash in hand at period start' : 'Start of the cash book'} />
           <Tile label="Received" value={inr(received)} note={`${period.filter(e => e.type === RECEIVED).length} receipts`} />
           <Tile label="Spent" value={inr(spent)} note={`${spentRows.length} payments`} />
           <Tile label="Closing balance" value={inr(closing)} tone={closing < 0 ? 'bad' : undefined} note={closing < 0 ? 'Overspent — more paid out than received' : 'Cash in hand'} />
+          {inTransit > 0 && <Tile label="In transit from HO" value={inr(inTransit)} note={`${pending.length} allocation${pending.length === 1 ? '' : 's'} waiting to be accepted`} />}
         </div>
+      )}
+
+      {tab === 'report' && (
+        <PettyCashReport rows={reportRows} title="Site Petty Cash — expenses by head" scope={scopeName} periodName={periodName} placeLabel="Site"
+          fileBase={`site-petty-cash-report-${siteFilter === ALL ? 'all-sites' : sites.find(s => String(s.id) === siteFilter)?.siteCode}-${periodSlug(periodSel)}`} />
       )}
 
       {tab === 'dashboard' && (entries.length === 0 ? (
@@ -382,10 +404,10 @@ export default function FinSitePettyCash() {
               <button onClick={() => setBulkConfirm(true)} className="vc-btn-danger ml-2 flex items-center gap-1.5"><Trash2 size={13} /> Delete selected ({chosen.length})</button>
             )}
           </div>
-          {(colFiltered || tc.search || tc.sort.key) && (
+          {(colFiltered || tc.search || !tc.isDefaultSort) && (
             <div className="flex flex-wrap items-center gap-2 border-b border-[#252e3a] px-4 py-1.5 text-[10px] text-[#5a6878]">
-              <span>Showing {tc.total} of {period.length} entries{tc.sort.key ? ' · sorted' : ''}</span>
-              <button onClick={() => { setColFilter(NO_COL_FILTER); tc.setSearch(''); tc.setSortTo('', null, () => null); }} className="text-[11px] text-[#f5a623] hover:underline">Clear filters &amp; sort</button>
+              <span>Showing {tc.total} of {period.length} entries{!tc.isDefaultSort ? ' · sorted' : ''}</span>
+              <button onClick={() => { setColFilter(NO_COL_FILTER); tc.setSearch(''); tc.resetSort(); }} className="text-[11px] text-[#f5a623] hover:underline">Clear filters &amp; sort</button>
             </div>
           )}
           <div className="overflow-x-auto"><div className="max-h-[560px] overflow-y-auto">
@@ -413,12 +435,10 @@ export default function FinSitePettyCash() {
                 <th className={th}></th>
               </tr></thead>
               <tbody className="divide-y divide-[#1a2028]">
-                {periodMode === 'custom' && customStart && !multiSite && !tc.sort.key && !colFiltered && !tc.search && (
-                  <tr className="bg-[#0f1318]/50"><td colSpan={readOnly ? 9 : 10} className="px-3 py-2 font-semibold text-[#8899aa]">Opening balance</td><td className={`px-3 py-2 text-right font-mono ${opening < 0 ? 'text-[#ff3d3d]' : 'text-[#e2e8f0]'}`}>{inr(opening)}</td><td colSpan={2} /></tr>
-                )}
+                {openingAtTop && openingRow}
                 {tc.pageItems.map(e => (
                   <tr key={e.id} className={`hover:bg-[#141920] ${selected.has(e.id) ? 'bg-[#f5a623]/5' : ''}`}>
-                    {!readOnly && <td className="px-3 py-2">{canWrite(e.site?.siteCode) && <input type="checkbox" aria-label={`Select ${e.voucherNo}`} checked={selected.has(e.id)} onChange={() => toggle(e.id)} />}</td>}
+                    {!readOnly && <td className="px-3 py-2">{canWrite(e.site?.siteCode) && !e.transferNo && <input type="checkbox" aria-label={`Select ${e.voucherNo}`} checked={selected.has(e.id)} onChange={() => toggle(e.id)} />}</td>}
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{day(e.date)}</td>
                     <td className="whitespace-nowrap px-3 py-2 font-mono text-[#f5a623]">{e.voucherNo}</td>
                     <td className="whitespace-nowrap px-3 py-2 text-[#e2e8f0]">{e.category}</td>
@@ -432,12 +452,15 @@ export default function FinSitePettyCash() {
                     <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#e2e8f0]">{e.type === SPENT ? inr(e.amount) : ''}</td>
                     <td className={`whitespace-nowrap px-3 py-2 text-right font-mono ${e.balance < 0 ? 'text-[#ff3d3d]' : 'text-[#8899aa]'}`}>{inr(e.balance)}</td>
                     <td className="max-w-[200px] truncate px-3 py-2 text-[#5a6878]" title={e.remarks || ''}>{e.remarks || ''}</td>
-                    <td className="px-3 py-2">{canWrite(e.site?.siteCode) && <div className="flex gap-1">
+                    <td className="px-3 py-2">{e.transferNo ? (
+                      <span title={`Posted when you accepted HO fund transfer ${e.transferNo} — it cannot be edited or deleted`} className="flex items-center gap-1 text-[10px] text-[#5a6878]"><Lock size={11} />{e.transferNo}</span>
+                    ) : canWrite(e.site?.siteCode) && <div className="flex gap-1">
                       <button title="Edit" onClick={() => openEdit(e)} className="rounded p-1 text-[#5a6878] hover:bg-[#00d4ff]/10 hover:text-[#00d4ff]"><Pencil size={13} /></button>
                       <button title="Delete" onClick={() => setDeleteTarget(e)} className="rounded p-1 text-[#5a6878] hover:bg-[#ff3d3d]/10 hover:text-[#ff3d3d]"><Trash2 size={13} /></button>
                     </div>}</td>
                   </tr>
                 ))}
+                {openingAtBottom && openingRow}
                 {tc.pageItems.length === 0 && <tr><td colSpan={readOnly ? 14 : 15} className="py-8 text-center text-[#5a6878]">{entries.length ? 'No entries match this selection' : 'No site petty cash entries yet'}</td></tr>}
               </tbody>
               {tc.filtered.length > 0 && (
@@ -460,6 +483,11 @@ export default function FinSitePettyCash() {
           <DialogHeader><DialogTitle>{form?.id ? 'Edit entry' : 'New site petty cash entry'}</DialogTitle></DialogHeader>
           {form && (
             <div className="grid grid-cols-2 gap-3">
+              {!form.id && (
+                <div className="col-span-2 rounded-lg border border-[#252e3a] bg-[#0f1318] px-3 py-2 text-[11px] text-[#8899aa]">
+                  Voucher No: <span data-testid="next-voucher" className="font-mono text-[#f5a623]">{form.siteId ? nextVoucher || '…' : 'choose the site'}</span> <span className="text-[#5a6878]">· confirmed on save</span>
+                </div>
+              )}
               <div className="col-span-2 flex rounded-lg border border-[#252e3a] p-0.5">
                 {[[SPENT, 'Money spent'], [RECEIVED, 'Money received']].map(([v, label]) => (
                   <button key={v} type="button" onClick={() => setForm({ ...form, type: v })} className={`flex-1 rounded-md py-1.5 text-[12px] ${form.type === v ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa]'}`}>{label}</button>
