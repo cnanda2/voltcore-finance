@@ -2395,4 +2395,9 @@ Verification:
 Still open:
 - Server: deploy, prisma db push, then seed-site-cash-users.ts --books-only --apply (now), and the full run once the client sends the people's details. Accepting needs the site's Site Manager login.
 
+Follow-up (2026-12-19), "Fund Allocations showing pending":
+- Pending means the site has not accepted yet. Locally, FT/2026/0001 went to SITE-001, which has no Site Manager, so nobody could ever accept it. FT/2026/0002 went to SITE-004 and was made by finance_admin@, who is also a SITE-004 Site Manager.
+- 498a484: allocations (and HO SITE FUND entries) to a site with no Site Manager other than the allocator are refused. Whoever made an allocation cannot accept or reject it (403). Pending rows show HO which Site Managers they wait for, or "Nobody at <site> can accept - cancel it". Books without a manager are greyed out in the form.
+- Verified on throwaway copies (dropped): 12 new checks pass; the 37 + 20 earlier checks still pass.
+
 ---
