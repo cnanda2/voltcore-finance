@@ -1427,7 +1427,8 @@ model FinSite {
   finBudgets                  FinBudget[]
   finAssets                   FinAsset[]
   finPettyCashes              FinPettyCash[]
-  cashBook                    FinCashBook?
+  cashBook                    FinCashBook?                 @relation("CashBookSite")
+  hoCashBooks                 FinCashBook[]                @relation("CashBookHoSite")
   cashEntriesAsCategory       FinCashEntry[]               @relation("CashEntryCategory")
   cashEntriesAsLocation       FinCashEntry[]               @relation("CashEntryLocation")
   finPettyCashReconciliations FinPettyCashReconciliation[]
@@ -2170,14 +2171,17 @@ model FinCashBook {
   name           String
   kind           String // HO | SITE
   siteId         Int?      @unique
+  hoSiteId       Int? // the HO "Site" tag that stands for this book (SITE-004 -> BALCO), so HO reports group transfers with history
   openingBalance Float     @default(0)
   openingDate    DateTime? @db.Date
   status         String    @default("Active")
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  site    FinSite?       @relation(fields: [siteId], references: [id], onDelete: Restrict)
-  entries FinCashEntry[]
+  site      FinSite?          @relation("CashBookSite", fields: [siteId], references: [id], onDelete: Restrict)
+  hoSite    FinSite?          @relation("CashBookHoSite", fields: [hoSiteId], references: [id], onDelete: SetNull)
+  entries   FinCashEntry[]
+  transfers FinCashTransfer[]
 
   @@index([kind])
   @@map("FinCashBook")
@@ -2229,6 +2233,8 @@ model FinCashEntry {
   categorySite FinSite?            @relation("CashEntryCategory", fields: [categorySiteId], references: [id], onDelete: Restrict)
   locationSite FinSite?            @relation("CashEntryLocation", fields: [locationSiteId], references: [id], onDelete: Restrict)
   attachments  FinCashAttachment[]
+  transferHo   FinCashTransfer?    @relation("CashTransferHoEntry")
+  transferSite FinCashTransfer?    @relation("CashTransferSiteEntry")
 
   @@index([bookId, date])
   @@index([headId])
@@ -2237,6 +2243,34 @@ model FinCashEntry {
   @@index([categorySiteId])
   @@index([locationSiteId])
   @@map("FinCashEntry")
+}
+
+/// HO allocates cash to a site book; nothing is posted until the site accepts. On accept, one HO Debit
+/// (SITE FUND) and one site Credit (Amount Received) are created and linked here.
+model FinCashTransfer {
+  id           Int       @id @default(autoincrement())
+  transferNo   String    @unique // FT/2026/0001
+  date         DateTime  @db.Date
+  amount       Float
+  toBookId     Int
+  status       String    @default("Pending") // Pending | Accepted | Rejected | Cancelled
+  note         String?
+  createdBy    String?
+  decidedBy    String?
+  decidedAt    DateTime?
+  rejectReason String?
+  hoEntryId    Int?      @unique
+  siteEntryId  Int?      @unique
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  toBook    FinCashBook   @relation(fields: [toBookId], references: [id], onDelete: Restrict)
+  hoEntry   FinCashEntry? @relation("CashTransferHoEntry", fields: [hoEntryId], references: [id], onDelete: Restrict)
+  siteEntry FinCashEntry? @relation("CashTransferSiteEntry", fields: [siteEntryId], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@index([toBookId])
+  @@map("FinCashTransfer")
 }
 
 /// A supporting document (bill, receipt, photo) attached to one cash-book entry. The file is kept in the DB.

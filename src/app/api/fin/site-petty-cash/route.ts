@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission, getPermittedSiteScope } from '@/lib/fin-rbac'
-import { nextPrefixedCode } from '@/lib/auto-number'
+import { lockedMessage, nextSiteVoucher, transferNoOf } from '@/lib/cash-transfer'
 import { RECEIVED, checkEntry, withRunningBalance } from '@/lib/site-petty-cash'
-import { siteBook, headId, jobRef, poRef, ENTRY_INCLUDE, flatten } from '@/lib/cash-book'
+import { siteBook, headId, jobRef, poRef, siteManagerSites, ENTRY_INCLUDE, flatten } from '@/lib/cash-book'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,20 +18,7 @@ async function siteBalance(pdb: any, siteId: number): Promise<number> {
   const sum = (t: string) => sums.find((s: any) => s.type === t)?._sum.amount ?? 0
   return Math.round((sum(RECEIVED) - sums.filter((s: any) => s.type !== RECEIVED).reduce((t: number, s: any) => t + (s._sum.amount ?? 0), 0)) * 100) / 100
 }
-/**
- * Entries are made by the Site Manager of the site; everyone else who may view
- * petty cash (Finance, Auditor, Director) sees the book read-only.
- * Returns the site codes this user can write to, or 'all' for an all-sites Site Manager.
- */
-async function entrySites(pdb: any, email: string): Promise<'all' | string[]> {
-  if (!email) return []
-  const rows = await pdb.finUserRole.findMany({
-    where: { userEmail: email, isActive: true, role: { code: 'SITE_MGR', isActive: true } },
-    select: { siteCode: true },
-  })
-  if (rows.some((r: any) => !r.siteCode)) return 'all'
-  return rows.map((r: any) => r.siteCode)
-}
+const entrySites = siteManagerSites
 async function denyUnlessSiteManager(pdb: any, request: NextRequest, email: string, permission: string, siteCode: string | null, entityId?: string) {
   const denied = await assertPermission(pdb, email, permission, { request, module: MODULE, siteCode, entityId })
   if (!denied.allowed) return fail(denied.reason || 'Not allowed', 403)
@@ -53,6 +40,15 @@ export async function GET(request: NextRequest) {
     if (!denied.allowed) return fail(denied.reason || 'Not allowed', 403)
     const scope = await getPermittedSiteScope(pdb, actor, 'PETTYCASH_VIEW')
     if (!scope.allSites && scope.siteCodes.length === 0) return fail('No sites you may view petty cash for', 403)
+    // The voucher number a new entry for this site and day would get; the form shows it, the save confirms it.
+    const params = new URL(request.url).searchParams
+    if (params.has('nextVoucher')) {
+      const site = await pdb.finSite.findUnique({ where: { id: Number(params.get('siteId')) || 0 }, select: { siteCode: true } })
+      if (!site) return NextResponse.json({ success: true, voucherNo: null })
+      if (!scope.allSites && !scope.siteCodes.includes(site.siteCode)) return fail('Not your site', 403)
+      const date = new Date(String(params.get('nextVoucher')).slice(0, 10))
+      return NextResponse.json({ success: true, voucherNo: await nextSiteVoucher(pdb, site.siteCode, Number.isNaN(date.getTime()) ? new Date() : date) })
+    }
     const where: any = { book: { kind: 'SITE' } }
     if (!scope.allSites) where.book = { kind: 'SITE', site: { siteCode: { in: scope.siteCodes } } }
     const rows = await pdb.finCashEntry.findMany({ where, include: ENTRY_INCLUDE })
@@ -81,9 +77,8 @@ async function entryColumns(pdb: any, checked: Checked) {
 }
 
 async function createEntry(pdb: any, data: any, siteCode: string, actor: string) {
-  const prefix = `SPC/${siteCode}/${data.date.getFullYear()}/`
   for (let attempt = 0; attempt < 3; attempt++) {
-    const voucherNo = await nextPrefixedCode(pdb, 'finCashEntry', 'voucherNo', prefix, 4)
+    const voucherNo = await nextSiteVoucher(pdb, siteCode, data.date)
     try {
       return await pdb.finCashEntry.create({ data: { ...data, voucherNo, createdBy: actor || null }, include: ENTRY_INCLUDE }).then(flatten)
     } catch (e: any) {
@@ -170,6 +165,7 @@ export async function PUT(request: NextRequest) {
     if (!Number.isInteger(id) || id <= 0) return fail('id is required')
     const found = await pdb.finCashEntry.findUnique({ where: { id }, include: ENTRY_INCLUDE })
     if (!found || found.book.kind !== 'SITE') return fail('Entry not found', 404)
+    if (transferNoOf(found)) return fail(lockedMessage(transferNoOf(found)!), 409)
     const current = flatten(found)
     const checked = await checkEntry(pdb, { ...current, ...body })
     if ('error' in checked) return fail(checked.error as string)
@@ -191,12 +187,14 @@ async function bulkDelete(request: NextRequest, pdb: any, actor: string, idsPara
   const ids = [...new Set(idsParam.split(',').map(Number))].filter(n => Number.isInteger(n) && n > 0)
   if (!ids.length) return fail('ids is required')
   if (ids.length > MAX_BULK) return fail(`Delete at most ${MAX_BULK} entries at a time`)
-  const rows = (await pdb.finCashEntry.findMany({ where: { id: { in: ids }, book: { kind: 'SITE' } }, select: { id: true, voucherNo: true, book: { select: { site: { select: { siteCode: true } } } } } }))
-    .map((r: any) => ({ id: r.id, voucherNo: r.voucherNo, site: r.book.site }))
+  const rows = (await pdb.finCashEntry.findMany({ where: { id: { in: ids }, book: { kind: 'SITE' } }, select: { id: true, voucherNo: true, book: { select: { site: { select: { siteCode: true } } } }, transferSite: { select: { transferNo: true } } } }))
+    .map((r: any) => ({ id: r.id, voucherNo: r.voucherNo, site: r.book.site, transferNo: r.transferSite?.transferNo as string | undefined }))
   const found = new Set(rows.map((r: any) => r.id))
   const results: { id: number; ok: boolean; error?: string }[] = ids.filter(id => !found.has(id)).map(id => ({ id, ok: false, error: 'Entry not found' }))
+  for (const r of rows) if (r.transferNo) results.push({ id: r.id, ok: false, error: lockedMessage(r.transferNo) })
+  const free = rows.filter((r: any) => !r.transferNo)
   const bySite = new Map<string | null, any[]>()
-  for (const r of rows) {
+  for (const r of free) {
     const k = r.site?.siteCode ?? null
     bySite.set(k, [...(bySite.get(k) ?? []), r])
   }
@@ -223,6 +221,7 @@ export async function DELETE(request: NextRequest) {
     if (!Number.isInteger(id) || id <= 0) return fail('id is required')
     const current = await pdb.finCashEntry.findUnique({ where: { id }, include: ENTRY_INCLUDE })
     if (!current || current.book.kind !== 'SITE') return fail('Entry not found', 404)
+    if (transferNoOf(current)) return fail(lockedMessage(transferNoOf(current)!), 409)
     const denied = await denyUnlessSiteManager(pdb, request, actor, 'PETTYCASH_EDIT', current.book.site?.siteCode ?? null, String(id))
     if (denied) return denied
     await pdb.finCashEntry.delete({ where: { id } })

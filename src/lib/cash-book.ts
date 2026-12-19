@@ -92,6 +92,8 @@ export const ENTRY_INCLUDE = {
   po: { select: { poNo: true } },
   categorySite: { select: { siteCode: true, name: true } },
   locationSite: { select: { siteCode: true, name: true } },
+  transferHo: { select: { transferNo: true } }, // posted by an HO fund transfer: locked
+  transferSite: { select: { transferNo: true } },
 } as const
 
 /** The flat row shape both screens have always read (FinPettyCash-like column names). */
@@ -114,5 +116,21 @@ export function flatten(e: any) {
     department: e.locationSite?.name ?? null, // HO Site
     authorizedBy: e.createdBy,
     createdAt: e.createdAt,
+    transferNo: (e.transferHo?.transferNo ?? e.transferSite?.transferNo ?? null) as string | null,
   }
+}
+
+/**
+ * Site petty cash entries are made, and HO allocations accepted, by the Site
+ * Manager of the site; everyone else who may view petty cash sees it read-only.
+ * Returns the site codes this user can write to, or 'all' for an all-sites Site Manager.
+ */
+export async function siteManagerSites(db: any, email: string): Promise<'all' | string[]> {
+  if (!email) return []
+  const rows = await db.finUserRole.findMany({
+    where: { userEmail: email, isActive: true, role: { code: 'SITE_MGR', isActive: true } },
+    select: { siteCode: true },
+  })
+  if (rows.some((r: any) => !r.siteCode)) return 'all'
+  return rows.map((r: any) => r.siteCode)
 }

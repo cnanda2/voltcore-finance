@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission, hasAllSitesPermission, isTenantAdmin } from '@/lib/fin-rbac'
-import { nextPrefixedCode } from '@/lib/auto-number'
+import { canWriteHo, lockedMessage, nextHoVoucher, transferNoOf } from '@/lib/cash-transfer'
 import { CREDIT, checkHoEntry, toHoEntries, type HoRecord } from '@/lib/ho-petty-cash'
 import { hoBook, headId, jobRef, poRef, siteTag, ENTRY_INCLUDE, flatten } from '@/lib/cash-book'
 
@@ -14,16 +14,7 @@ const actorFor = (request: NextRequest, body?: any) =>
 
 const isoDay = (d: Date) => d.toISOString().slice(0, 10)
 
-/** HO petty cash is managed by Finance/Director and read by all-sites roles; a role limited to one site has no access. */
-async function canWrite(pdb: any, request: NextRequest, actor: string): Promise<boolean> {
-  if (isTenantAdmin(request)) return true
-  if (!actor) return false
-  const [create, edit] = await Promise.all([
-    hasAllSitesPermission(pdb, actor, 'PETTYCASH_CREATE'),
-    hasAllSitesPermission(pdb, actor, 'PETTYCASH_EDIT'),
-  ])
-  return create || edit
-}
+const canWrite = canWriteHo
 
 async function guardRead(pdb: any, request: NextRequest, actor: string) {
   if (isTenantAdmin(request)) return null
@@ -62,6 +53,12 @@ export async function GET(request: NextRequest) {
     const actor = actorFor(request)
     const denied = await guardRead(pdb, request, actor)
     if (denied) return denied
+    // The voucher number a new entry dated this day would get; the form shows it, the save confirms it.
+    const nextFor = new URL(request.url).searchParams.get('nextVoucher')
+    if (nextFor !== null) {
+      const date = new Date(nextFor.slice(0, 10))
+      return NextResponse.json({ success: true, voucherNo: await nextHoVoucher(pdb, Number.isNaN(date.getTime()) ? new Date() : date) })
+    }
     return NextResponse.json({ success: true, data: await loadEntries(pdb), canWrite: await canWrite(pdb, request, actor) })
   } catch (error) {
     console.error('Error fetching HO petty cash:', error)
@@ -70,9 +67,8 @@ export async function GET(request: NextRequest) {
 }
 
 async function createEntry(pdb: any, data: any, actor: string) {
-  const prefix = `HPC/${data.date.getFullYear()}/`
   for (let attempt = 0; attempt < 4; attempt++) {
-    const voucherNo = await nextPrefixedCode(pdb, 'finCashEntry', 'voucherNo', prefix, 5)
+    const voucherNo = await nextHoVoucher(pdb, data.date)
     try {
       return flatten(await pdb.finCashEntry.create({ data: { ...data, voucherNo, createdBy: actor || null }, include: ENTRY_INCLUDE }))
     } catch (e: any) {
@@ -150,6 +146,7 @@ export async function PUT(request: NextRequest) {
     if (!Number.isInteger(id) || id <= 0) return fail('id is required')
     const found = await pdb.finCashEntry.findUnique({ where: { id }, include: ENTRY_INCLUDE })
     if (!found || found.book.kind !== 'HO') return fail('Entry not found', 404)
+    if (transferNoOf(found)) return fail(lockedMessage(transferNoOf(found)!), 409)
     const current = flatten(found)
     if (!(await canWrite(pdb, request, actor))) return fail('You do not have permission to change HO petty cash entries', 403)
     const merged = {
@@ -186,13 +183,17 @@ export async function DELETE(request: NextRequest) {
     if (idsParam !== null) {
       const ids = idsParam.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0)
       if (!ids.length) return fail('No valid ids')
-      const result = await pdb.finCashEntry.deleteMany({ where: { id: { in: ids }, book: { kind: 'HO' } } })
-      return NextResponse.json({ success: true, deleted: result.count, data: { ids } })
+      // Entries posted by a fund transfer stay; the rest are deleted.
+      const where = { id: { in: ids }, book: { kind: 'HO' }, transferHo: { is: null } }
+      const result = await pdb.finCashEntry.deleteMany({ where })
+      const locked = ids.length - result.count
+      return NextResponse.json({ success: true, deleted: result.count, locked, data: { ids } })
     }
     const id = Number(new URL(request.url).searchParams.get('id'))
     if (!Number.isInteger(id) || id <= 0) return fail('id is required')
-    const current = await pdb.finCashEntry.findUnique({ where: { id }, select: { book: { select: { kind: true } } } })
+    const current = await pdb.finCashEntry.findUnique({ where: { id }, select: { book: { select: { kind: true } }, transferHo: { select: { transferNo: true } } } })
     if (!current || current.book.kind !== 'HO') return fail('Entry not found', 404)
+    if (current.transferHo) return fail(lockedMessage(current.transferHo.transferNo), 409)
     await pdb.finCashEntry.delete({ where: { id } })
     return NextResponse.json({ success: true, data: { id } })
   } catch (error) {

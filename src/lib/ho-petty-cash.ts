@@ -135,6 +135,7 @@ export interface HoRow {
   referenceNo?: string | null
   description: string
   remarks: string | null
+  transferNo?: string | null
 }
 
 /** The API/UI shape: one row with its own debit, credit and running balance. */
@@ -155,6 +156,7 @@ export interface HoEntry {
   poNo: string
   balance: number
   remarks: string
+  transferNo: string // set when an HO fund transfer posted it (locked)
 }
 
 const iso = (v: Date | string) => (typeof v === 'string' ? v.slice(0, 10) : v.toISOString().slice(0, 10))
@@ -183,6 +185,7 @@ export function toHoEntries(rows: HoRow[]): HoEntry[] {
       poNo: r.referenceNo || '',
       balance,
       remarks: r.remarks || '',
+      transferNo: r.transferNo || '',
     }
   })
 }
