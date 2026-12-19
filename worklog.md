@@ -2350,3 +2350,29 @@ Still open:
 - On the server: pull, prisma db push, build, restart, then run scripts/seed-role-users.ts.
 
 ---
+Task ID: 49
+Agent: Main Agent
+Task: Petty cash changes from the client's letter: month filter, voucher no. on entry, HO to site fund allocation with accept/reject, newest first, expense report, four site accounts (2026-12-19)
+
+Work Log:
+- Data model: new FinCashTransfer table (FT/2026/0001, Pending / Accepted / Rejected / Cancelled, links to the HO and site entries it posted) and FinCashBook.hoSiteId, the HO Site tag a site book stands for. Adds a table and a column only (2c75a8f).
+- Fund allocation (#3, #8): HO allocates to a site cash book and nothing posts. The site's Site Manager accepts, which posts an HO SITE FUND debit (tagged with the book's HO Site and the Category earlier SITE FUND entries used with it) and a site Amount Received credit in one transaction, or rejects with a reason. HO can cancel while pending. Notifications go to the site on allocate and cancel, and to the finance team and the allocator on accept and reject. Entries a transfer posted cannot be edited or deleted (2c75a8f, 6bf0351).
+- Screens (3f079e2): one period control on HO and Site (All time, This month, a month, custom range); cash books newest first, with the opening balance row following the sort; the new-entry form shows the next voucher number, confirmed on save; HO Fund Allocations tab (new allocation, status filter, cancel, Excel, PDF); site Pending from Head Office panel with Accept and Reject and an In transit tile; Report tab on both screens (expenses by head, head/job/PO filters, drill-down, Excel with two sheets, PDF).
+- Site accounts (#7, 7a2c3ad): scripts/seed-site-cash-users.ts creates TSPL and LIPL, cash books for TSPL, GAP, LIPL and WORKSHOP with their HO tags, the four Site Incharge logins with SITE_MGR at their own site, and tags SITE-004 as BALCO. Dry run by default, --apply to save; passwords go to .env only. A spent site entry now needs a job code only when the site has jobs.
+
+Verification:
+- Type-check shows no errors in the changed files (141 errors remain in other files, untouched). ESLint is clean on the changed files.
+- On throwaway copies of erp_finance_dev and erp_superadmin (since dropped): prisma db push gave no data-loss warning; the script ran, and a second run changed nothing and reused the passwords.
+- API, 37 checks passed: allocate Rs 10,000 to GAP leaves both balances unchanged and notifies the GAP user; accept moves HO down and GAP up by Rs 10,000; a second accept and two simultaneous accepts post only once; reject needs a reason and posts nothing; HO sees Rejected with the reason; TSPL cannot see or accept GAP allocations (403); GAP cannot read the HO book or allocate (403); linked entries refuse edit, delete and bulk delete; voucher previews match the saved numbers.
+- Chrome (playwright-core), 20 checks passed: newest row on top; the March 2025 filter matches SQL totals; the HO voucher shown on open matches the saved one; report totals match SQL by head for all 19 heads; drill-down works; the Excel and PDF files open; site accept and reject from the panel; In transit tile.
+
+Stage Summary:
+- Letter items 1, 2, 3, 4, 6, 7 and 8 are built. Item 5 (HO format) waits for the client's file.
+- Committed on feat/fin-sales-fix-plan; not pushed.
+
+Still open:
+- From the client: TSPL and LIPL full names, the four login emails (defaults are firstname.lastname@voltcore.in, set in SITES at the top of the script), and whether to add Folding / Vehicle / Labour / Material / Other to the site expense heads.
+- Site books start at zero; no opening balance is set for the new books.
+- Server: pull, npx prisma db push (stop on any data-loss warning), the usual update and build, then npx tsx scripts/seed-site-cash-users.ts and, after checking its dry run, --apply once the client's details are in.
+
+---
