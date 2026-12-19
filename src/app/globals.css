@@ -576,8 +576,10 @@ html:not(.dark) .border-\[\#ddd\]    { border-color: #e2e8f0 !important; }
 html:not(.dark) .border-\[\#eee\]    { border-color: #eef1f5 !important; }
 
 /* ── Dividers (table rows) ────────────────────────────────────── */
-html:not(.dark) .divide-\[\#1a2028\] > * + * { border-color: #e2e8f0 !important; }
-html:not(.dark) .divide-\[\#1e2530\] > * + * { border-color: #e2e8f0 !important; }
+/* Tailwind v4 draws divide-* as a bottom border on every child but the last,
+   so the first row needs the colour too — not only `* + *`. */
+html:not(.dark) .divide-\[\#1a2028\] > * { border-color: #e2e8f0 !important; }
+html:not(.dark) .divide-\[\#1e2530\] > * { border-color: #e2e8f0 !important; }
 
 /* ── Hover overrides ──────────────────────────────────────────── */
 /* Every dark hover background used inline must be remapped here. A missing
@@ -612,6 +614,13 @@ html:not(.dark) .border-\[\#252e3a\]\/30 { border-color: rgba(209,217,224,0.7) !
 html:not(.dark) .border-\[\#252e3a\]\/40 { border-color: rgba(209,217,224,0.8) !important; }
 html:not(.dark) .border-\[\#252e3a\]\/50 { border-color: rgba(209,217,224,0.9) !important; }
 html:not(.dark) .border-\[\#252e3a\]\/60 { border-color: #d1d9e0 !important; }
+/* translucent dark row backgrounds (opening-balance row, report drill-down) */
+html:not(.dark) .bg-\[\#0f1318\]\/50 { background-color: rgba(229,234,241,0.7) !important; }
+html:not(.dark) .bg-\[\#0f1318\]\/60 { background-color: rgba(229,234,241,0.8) !important; }
+html:not(.dark) .bg-\[\#252e3a\]\/50 { background-color: rgba(226,230,236,0.8) !important; }
+html:not(.dark) .bg-\[\#252e3a\]\/60 { background-color: #e2e6ec !important; }
+html:not(.dark) .text-\[\#ff8a65\] { color: #c2410c !important; }
+html:not(.dark) .text-\[\#4ade80\] { color: #047857 !important; }
 
 /* ── Ring (focus) overrides ───────────────────────────────────── */
 html:not(.dark) .ring-\[\#f5a623\] { --tw-ring-color: #b45309 !important; }
