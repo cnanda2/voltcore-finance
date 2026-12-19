@@ -28,7 +28,9 @@ export type SiteField = 'siteId' | 'date' | 'category' | 'jobCode' | 'amount' | 
 
 /**
  * Field-level rules for the site entry form. `jobs` are the Job Master rows with
- * their siteId, so a job from another site is caught before saving.
+ * their siteId, so a job from another site is caught before saving. A spent entry
+ * needs a job only when the site has jobs; sites without any (the workshop, a new
+ * site) can still record expenses.
  */
 export function validateSiteForm(f: {
   siteId: unknown; date: unknown; type: unknown; category: unknown; jobCode: unknown; amount: unknown;
@@ -37,11 +39,12 @@ export function validateSiteForm(f: {
   const spent = f.type === SPENT
   const job = String(f.jobCode ?? '').trim()
   const jobAtSite = job ? jobs.some(j => j.jobCode === job && j.siteId === Number(f.siteId)) : true
+  const siteHasJobs = jobs.some(j => j.siteId === Number(f.siteId))
   return compact<SiteField>({
     siteId: Number(f.siteId) > 0 ? undefined : 'Select a site',
     date: checkDate(f.date),
     category: spent ? (isOneOf(EXPENSE_HEADS, f.category) ? undefined : 'Choose an expense head') : undefined,
-    jobCode: spent && !job ? 'Choose the job this expense is for' : !jobAtSite ? 'This job does not belong to the selected site' : undefined,
+    jobCode: spent && !job && siteHasJobs ? 'Choose the job this expense is for' : !jobAtSite ? 'This job does not belong to the selected site' : undefined,
     amount: checkAmount(f.amount),
     paymentMode: isOneOf(PAYMENT_MODES, f.paymentMode) ? undefined : 'Choose a payment mode',
     description: checkText(f.description, {
@@ -91,7 +94,7 @@ export async function checkEntry(db: any, input: EntryInput) {
     if (!head) return { error: 'Choose an expense head' } as const
     category = head
     jobCode = String(input.jobCode ?? '').trim() || null
-    if (!jobCode) return { error: 'Choose the job this expense is for' } as const
+    if (!jobCode && (await db.finJob.count({ where: { siteId: site.id } })) > 0) return { error: 'Choose the job this expense is for' } as const
   } else if (String(input.jobCode ?? '').trim()) {
     jobCode = String(input.jobCode).trim()
   }

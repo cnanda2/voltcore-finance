@@ -504,7 +504,7 @@ export default function FinSitePettyCash() {
                     <option value="">Select head</option>{EXPENSE_HEADS.map((h, i) => <option key={h} value={h}>{String(i + 2).padStart(2, '0')} · {h}</option>)}
                   </select><FieldError message={showErr('category')} /></div>
               )}
-              <div><label className={lbl}>Job code {form.type === SPENT ? '*' : '(optional)'}</label>
+              <div><label className={lbl}>Job code {form.type === SPENT && form.siteId && jobs.some(j => String(j.siteId) === form.siteId) ? '*' : '(optional)'}</label>
                 <select data-field="jobCode" value={form.jobCode} onChange={e => pickJob(e.target.value)} onBlur={() => touch('jobCode')} className={`${inp} ${fieldBorderError(showErr('jobCode'))}`}>
                   <option value="">{formJobs.length ? 'Select job' : form.siteId ? 'No jobs at this site' : 'No jobs at your sites'}</option>
                   {formJobs.map(j => <option key={j.id} value={j.jobCode}>{j.jobCode}{form.siteId ? '' : ` · ${j.site?.siteCode ?? ''}`}{j.description ? ` — ${j.description}` : ''}</option>)}
