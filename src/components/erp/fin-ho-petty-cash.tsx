@@ -69,11 +69,11 @@ async function api(method: string, body?: unknown, query = '') {
 }
 
 /** The voucher number at the top of the entry form: the saved one when editing, the next free one for a new entry. */
-function VoucherBanner({ voucherNo, saved }: { voucherNo: string; saved: boolean }) {
+function VoucherBanner({ voucherNo, saved, transfer }: { voucherNo: string; saved: boolean; transfer?: boolean }) {
   const failed = voucherNo === 'unavailable';
   return (
     <div className="col-span-2 flex items-center justify-between rounded-lg border border-[#f5a623]/40 bg-[#f5a623]/5 px-3 py-2">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8899aa]">Voucher No</span>
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8899aa]">{transfer ? 'Fund transfer No' : 'Voucher No'}</span>
       <span className="flex items-baseline gap-2">
         <span data-testid="next-voucher" className="font-mono text-[15px] font-bold text-[#f5a623]">{failed ? '—' : voucherNo || '…'}</span>
         <span className="text-[10px] text-[#5a6878]">{saved ? 'saved' : failed ? 'assigned when you save' : 'next number · confirmed on save'}</span>
@@ -206,16 +206,22 @@ export default function FinHoPettyCash() {
   const resetValidation = () => { setTouched([]); setSubmitted(false); };
 
   // The voucher number a new entry will get, shown while the form is open; the save confirms it.
-  const newEntryDate = form && !form.id ? form.date : '';
+  // A new SITE FUND payment to a site with its own cash book is sent there as an allocation (the server decides; this is the hint).
+  const siteFundTo = form && !form.id && form.type === DEBIT && form.accountType.trim().toUpperCase() === 'SITE FUND' && form.site
+    ? transfers.books.find(b => [b.hoSite, b.siteName, b.siteCode].some(v => v && v.toLowerCase() === form.site.toLowerCase())) : undefined;
+  // ... and then gets a fund transfer number (FT/...), not an HPC voucher.
+  const newEntryKey = form && !form.id ? `${form.date}|${siteFundTo ? 'FT' : 'HPC'}` : '';
   useEffect(() => {
     setNextVoucher('');
-    if (!newEntryDate) return;
+    if (!newEntryKey) return;
+    const [date, series] = newEntryKey.split('|');
     let live = true;
-    api('GET', undefined, `?nextVoucher=${encodeURIComponent(newEntryDate)}`)
+    const url = series === 'FT' ? `/api/fin/cash-transfers?nextVoucher=${encodeURIComponent(date)}` : `/api/fin/ho-petty-cash?nextVoucher=${encodeURIComponent(date)}`;
+    fetch(url, { headers: { 'x-actor-email': getCurrentUserEmail() } }).then(r => r.json())
       .then(j => { if (live) setNextVoucher(j.voucherNo || 'unavailable'); })
       .catch(() => { if (live) setNextVoucher('unavailable'); });
     return () => { live = false; };
-  }, [newEntryDate]);
+  }, [newEntryKey]);
 
   const openCreate = () => { setDocs([]); resetValidation(); setForm(blankForm()); };
   const openEdit = (e: Entry) => { setDocs([]); resetValidation(); setForm({
@@ -334,9 +340,6 @@ export default function FinHoPettyCash() {
   const categoryOptions = withValue(masterSites, form?.category || '');
   const modeOptions = withValue(HO_MODES, form?.mode || 'CASH');
   const formJob = form?.jobCode ? jobMaster.get(form.jobCode) : undefined;
-  // A new SITE FUND payment to a site with its own cash book is sent there as an allocation (the server decides; this is the hint).
-  const siteFundTo = form && !form.id && form.type === DEBIT && form.accountType.trim().toUpperCase() === 'SITE FUND' && form.site
-    ? transfers.books.find(b => [b.hoSite, b.siteName, b.siteCode].some(v => v && v.toLowerCase() === form.site.toLowerCase())) : undefined;
 
   return (
     <div className="space-y-4 p-6">
@@ -481,7 +484,7 @@ export default function FinHoPettyCash() {
           <DialogHeader><DialogTitle>{form?.id ? 'Edit entry' : 'New HO petty cash entry'}</DialogTitle></DialogHeader>
           {form && (
             <div className="grid grid-cols-2 gap-3">
-              <VoucherBanner voucherNo={form.id ? form.voucherNo || '' : nextVoucher} saved={!!form.id} />
+              <VoucherBanner voucherNo={form.id ? form.voucherNo || '' : nextVoucher} saved={!!form.id} transfer={!!siteFundTo} />
               <div className="col-span-2 flex rounded-lg border border-[#252e3a] p-0.5">
                 {[[DEBIT, 'Paid out (Debit)', ArrowUpRight], [CREDIT, 'Received (Credit)', ArrowDownLeft]].map(([v, label, Icon]: any) => (
                   <button key={v} type="button" onClick={() => setForm({ ...form, type: v })} className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] ${form.type === v ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa]'}`}><Icon size={12} />{label}</button>
