@@ -2369,10 +2369,11 @@ Verification:
 Stage Summary:
 - Letter items 1, 2, 3, 4, 6, 7 and 8 are built. Item 5 (HO format) waits for the client's file.
 - Committed on feat/fin-sales-fix-plan; not pushed.
+- Follow-up (8bad125): HO bulk delete reports the exact number of transfer-locked entries kept; accepted transfers are dated by the server's local day (IST) instead of the UTC day. Local tenant DBs (erp_mockdemo, erp_upasana) pushed with scripts/push-schema-all-tenants.mjs, no data-loss warnings; Prisma client regenerated.
 
 Still open:
 - From the client: TSPL and LIPL full names, the four login emails (defaults are firstname.lastname@voltcore.in, set in SITES at the top of the script), and whether to add Folding / Vehicle / Labour / Material / Other to the site expense heads.
-- Site books start at zero; no opening balance is set for the new books.
+- Opening balances: supported since 8bad125 (site running balance, warning and tiles include FinCashBook.openingBalance). The amounts per site still come from the client; add opening: { amount, date } in the script's SITES.
 - Server: pull, npx prisma db push (stop on any data-loss warning), the usual update and build, then npx tsx scripts/seed-site-cash-users.ts and, after checking its dry run, --apply once the client's details are in.
 
 ---
