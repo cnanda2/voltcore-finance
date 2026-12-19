@@ -142,6 +142,13 @@ export async function PATCH(request: NextRequest) {
       if (!(await canWriteHo(pdb, request, actor))) return fail('Only Head Office can cancel an allocation', 403)
       const done = await pdb.finCashTransfer.updateMany({ where: { id, status: PENDING }, data: { status: CANCELLED, decidedBy: actor || null, decidedAt: new Date() } })
       if (done.count !== 1) return fail(`Only a pending allocation can be cancelled — this one is ${t.status}`, 409)
+      await emitNotification(pdb, {
+        entityType: 'FinCashTransfer', entityId: String(id),
+        title: `Fund allocation ${t.transferNo} cancelled`,
+        message: `Head Office cancelled the allocation of ${inr(t.amount)} to your Site Petty Cash Account. Nothing was posted.`,
+        type: 'info', priority: 'P2', siteCode: t.siteCode, amount: t.amount, link: 'fin-petty-cash-site', actorEmail: actor,
+        recipients: [`role:SITE_MGR:site:${t.siteCode}`],
+      })
       return NextResponse.json({ success: true, data: flattenTransfer(await pdb.finCashTransfer.findUnique({ where: { id }, include: TRANSFER_INCLUDE })) })
     }
 

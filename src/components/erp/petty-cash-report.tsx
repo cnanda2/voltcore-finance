@@ -133,10 +133,10 @@ export default function PettyCashReport({ rows, title, scope, periodName, placeL
 
   const sel = 'bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none max-w-[220px]';
   const th = 'text-left py-2 px-3 text-[#5a6878] font-semibold uppercase tracking-wider text-[9px] whitespace-nowrap';
-  const filters: [string, string, (v: string) => void, string[]][] = [
-    ['Expense head', head, setHead, uniq(rows.map(r => r.head))],
-    ['Job code', job, setJob, uniq(rows.map(r => r.job))],
-    ['PO', po, setPo, uniq(rows.map(r => r.po))],
+  const filters: [string, string, string, (v: string) => void, string[]][] = [
+    ['Expense head', 'All expense heads', head, setHead, uniq(rows.map(r => r.head))],
+    ['Job code', 'All job codes', job, setJob, uniq(rows.map(r => r.job))],
+    ['PO', 'All POs', po, setPo, uniq(rows.map(r => r.po))],
   ];
 
   return (
@@ -145,9 +145,9 @@ export default function PettyCashReport({ rows, title, scope, periodName, placeL
         <BarChart3 size={15} className="text-[#f5a623]" />
         <span className="text-[12px] font-semibold text-[#e2e8f0]">{title} · {periodName}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {filters.map(([label, value, set, options]) => (
+          {filters.map(([label, allLabel, value, set, options]) => (
             <select key={label} value={value} onChange={e => { set(e.target.value); setOpen(null); }} className={sel} aria-label={label}>
-              <option value={ALL}>All {label.toLowerCase()}s</option>
+              <option value={ALL}>{allLabel}</option>
               {options.map(o => <option key={o} value={o}>{o}</option>)}
             </select>
           ))}
