@@ -184,9 +184,8 @@ export async function DELETE(request: NextRequest) {
       const ids = idsParam.split(',').map(Number).filter(n => Number.isInteger(n) && n > 0)
       if (!ids.length) return fail('No valid ids')
       // Entries posted by a fund transfer stay; the rest are deleted.
-      const where = { id: { in: ids }, book: { kind: 'HO' }, transferHo: { is: null } }
-      const result = await pdb.finCashEntry.deleteMany({ where })
-      const locked = ids.length - result.count
+      const locked = await pdb.finCashEntry.count({ where: { id: { in: ids }, book: { kind: 'HO' }, transferHo: { isNot: null } } })
+      const result = await pdb.finCashEntry.deleteMany({ where: { id: { in: ids }, book: { kind: 'HO' }, transferHo: { is: null } } })
       return NextResponse.json({ success: true, deleted: result.count, locked, data: { ids } })
     }
     const id = Number(new URL(request.url).searchParams.get('id'))

@@ -9,6 +9,7 @@
  *      fund transfers with the old SITE FUND entries
  *   3. creates the Site Incharge's employee record and login, with the
  *      "Site Incharge (Operations)" menu role from scripts/seed-role-users.ts
+ *      (and its opening balance, when one is given: cash in hand at go-live)
  *   4. assigns the SITE_MGR finance role for that one site — only a Site Manager
  *      may write site petty cash and accept HO allocations
  *
@@ -59,10 +60,12 @@ interface SiteSpec {
   siteCode: string
   siteName: string // used only when the site is created
   hoSiteCode: string // the HO "Site" tag for this book
+  opening?: { amount: number; date: string } // cash in hand at go-live (YYYY-MM-DD); left unset until the site counts it
   person: { firstName: string; lastName: string; email: string; employeeCode: string; phone?: string }
 }
 
-// TODO(client): confirm TSPL and LIPL full names and the four login emails.
+// TODO(client): confirm TSPL and LIPL full names, the four login emails, and each
+// site's cash in hand at go-live (add opening: { amount, date: 'YYYY-MM-DD' }).
 const SITES: SiteSpec[] = [
   { siteCode: 'TSPL', siteName: 'TSPL', hoSiteCode: 'TSPL', person: { firstName: 'Alka', lastName: 'Nayak', email: 'alka.nayak@voltcore.in', employeeCode: 'SCP-TSPL' } },
   { siteCode: 'GAP', siteName: 'GAP', hoSiteCode: 'GAP', person: { firstName: 'Rajesh', lastName: 'Ranjan', email: 'rajesh.ranjan@voltcore.in', employeeCode: 'SCP-GAP' } },
@@ -90,18 +93,24 @@ async function ensureSite(code: string, name: string) {
   return db.finSite.create({ data: { siteCode: code, name, status: 'Active' } })
 }
 
-async function ensureBook(site: { id: number; siteCode: string; name: string }, hoSiteId: number) {
+async function ensureBook(site: { id: number; siteCode: string; name: string }, hoSiteId: number, opening?: SiteSpec['opening']) {
+  const open = opening ? { openingBalance: opening.amount, openingDate: new Date(opening.date) } : {}
+  if (opening && (!Number.isFinite(opening.amount) || opening.amount < 0 || Number.isNaN(open.openingDate!.getTime()))) throw new Error(`Bad opening balance for ${site.siteCode}`)
   const book = site.id > 0 ? await db.finCashBook.findUnique({ where: { siteId: site.id } }) : null
   if (book) {
     if (book.hoSiteId !== hoSiteId) {
       log(`set HO tag of ${book.code} cash book`)
       if (APPLY) await db.finCashBook.update({ where: { id: book.id }, data: { hoSiteId } })
     }
+    if (opening && (book.openingBalance !== opening.amount || book.openingDate?.toISOString().slice(0, 10) !== opening.date)) {
+      log(`set opening balance of ${book.code} to ${opening.amount} on ${opening.date}`)
+      if (APPLY) await db.finCashBook.update({ where: { id: book.id }, data: open })
+    }
     return
   }
   if (await db.finCashBook.findUnique({ where: { code: site.siteCode } })) throw new Error(`A cash book with code ${site.siteCode} exists for another site — fix that first.`)
-  log(`create cash book ${site.siteCode}`)
-  if (APPLY) await db.finCashBook.create({ data: { code: site.siteCode, name: `${site.name} cash book`, kind: 'SITE', siteId: site.id, hoSiteId } })
+  log(`create cash book ${site.siteCode}${opening ? ` with opening balance ${opening.amount} on ${opening.date}` : ''}`)
+  if (APPLY) await db.finCashBook.create({ data: { code: site.siteCode, name: `${site.name} cash book`, kind: 'SITE', siteId: site.id, hoSiteId, ...open } })
 }
 
 async function main() {
@@ -134,7 +143,7 @@ async function main() {
     const site = await ensureSite(s.siteCode, s.siteName)
     const hoSite = s.hoSiteCode === s.siteCode ? site : await db.finSite.findUnique({ where: { siteCode: s.hoSiteCode } })
     if (!hoSite) throw new Error(`HO site tag ${s.hoSiteCode} is not in Master Setup › Sites.`)
-    await ensureBook(site, hoSite.id)
+    await ensureBook(site, hoSite.id, s.opening)
 
     const p = s.person
     const fullName = `${p.firstName} ${p.lastName}`

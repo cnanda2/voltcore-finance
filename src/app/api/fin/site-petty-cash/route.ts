@@ -12,11 +12,12 @@ const fail = (error: string, status = 400) => NextResponse.json({ success: false
 const actorFor = (request: NextRequest, body?: any) =>
   request.cookies.get('erp_user_email')?.value || request.headers.get('x-actor-email') || body?.actor || ''
 
-/** Cash in hand at a site after all its entries; used to warn when it goes below zero. */
+/** Cash in hand at a site after its opening balance and all its entries; used to warn when it goes below zero. */
 async function siteBalance(pdb: any, siteId: number): Promise<number> {
   const sums = await pdb.finCashEntry.groupBy({ by: ['type'], where: { book: { siteId } }, _sum: { amount: true } })
   const sum = (t: string) => sums.find((s: any) => s.type === t)?._sum.amount ?? 0
-  return Math.round((sum(RECEIVED) - sums.filter((s: any) => s.type !== RECEIVED).reduce((t: number, s: any) => t + (s._sum.amount ?? 0), 0)) * 100) / 100
+  const book = await pdb.finCashBook.findUnique({ where: { siteId }, select: { openingBalance: true } })
+  return Math.round(((book?.openingBalance ?? 0) + sum(RECEIVED) - sums.filter((s: any) => s.type !== RECEIVED).reduce((t: number, s: any) => t + (s._sum.amount ?? 0), 0)) * 100) / 100
 }
 const entrySites = siteManagerSites
 async function denyUnlessSiteManager(pdb: any, request: NextRequest, email: string, permission: string, siteCode: string | null, entityId?: string) {
@@ -51,8 +52,14 @@ export async function GET(request: NextRequest) {
     }
     const where: any = { book: { kind: 'SITE' } }
     if (!scope.allSites) where.book = { kind: 'SITE', site: { siteCode: { in: scope.siteCodes } } }
-    const rows = await pdb.finCashEntry.findMany({ where, include: ENTRY_INCLUDE })
-    return NextResponse.json({ success: true, data: withRunningBalance(rows.map(flatten)), entrySites: await entrySites(pdb, actor) })
+    const [rows, books] = await Promise.all([
+      pdb.finCashEntry.findMany({ where, include: ENTRY_INCLUDE }),
+      pdb.finCashBook.findMany({ where: { ...where.book, siteId: { not: null } }, select: { siteId: true, openingBalance: true, openingDate: true } }),
+    ])
+    // Each book's opening balance (cash in hand at go-live); the running balance starts from it.
+    const openings = books.filter((b: any) => b.openingBalance).map((b: any) => ({ siteId: b.siteId, amount: b.openingBalance, date: b.openingDate }))
+    const data = withRunningBalance(rows.map(flatten), new Map(openings.map((o: any) => [o.siteId, o.amount])))
+    return NextResponse.json({ success: true, data, openings, entrySites: await entrySites(pdb, actor) })
   } catch (error) {
     console.error('Error fetching site petty cash:', error)
     return fail('Failed to fetch site petty cash', 500)

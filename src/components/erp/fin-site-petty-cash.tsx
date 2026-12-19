@@ -92,6 +92,7 @@ export default function FinSitePettyCash() {
   const [bulkBusy, setBulkBusy] = useState(false);
   const [colFilter, setColFilter] = useState<Record<ColKey, string[]>>(NO_COL_FILTER);
   const [entrySites, setEntrySites] = useState<'all' | string[]>([]);
+  const [openings, setOpenings] = useState<{ siteId: number; amount: number; date: string | null }[]>([]); // book opening balances (go-live)
   const [importMode, setImportMode] = useState(false);
   const [docs, setDocs] = useState<File[]>([]); // documents picked for a new entry; uploaded once it is saved
   const [touched, setTouched] = useState<string[]>([]); // fields the user has left; their errors show straight away
@@ -106,6 +107,7 @@ export default function FinSitePettyCash() {
       ]);
       if (!book.success) throw new Error(book.error || 'Could not load the cash book');
       setEntries(book.data || []);
+      setOpenings(Array.isArray(book.openings) ? book.openings : []);
       setEntrySites(book.entrySites === 'all' ? 'all' : Array.isArray(book.entrySites) ? book.entrySites : []);
       setSites(siteRes.success ? siteRes.data || [] : []);
       setJobs(jobRes.success ? jobRes.data || [] : []);
@@ -144,7 +146,12 @@ export default function FinSitePettyCash() {
 
   const range = useMemo(() => periodRange(periodSel), [periodSel]);
   const period = useMemo(() => siteRows.filter(e => inRange(e.date, range)), [siteRows, range]);
-  const opening = useMemo(() => openingBefore(siteRows, range, signed), [siteRows, range]);
+  // Cash in hand when the book started (go-live), plus everything dated before the period.
+  const bookOpening = useMemo(
+    () => openings.filter(o => siteFilter === ALL || String(o.siteId) === siteFilter).reduce((n, o) => n + o.amount, 0),
+    [openings, siteFilter],
+  );
+  const opening = useMemo(() => Math.round((bookOpening + openingBefore(siteRows, range, signed)) * 100) / 100, [bookOpening, siteRows, range]);
   // HO allocations waiting for this site's answer: shown as in transit, not yet in the balance.
   const pending = useMemo(
     () => transfers.transfers.filter(t => t.status === PENDING && (siteFilter === ALL || String(t.siteId) === siteFilter)),
@@ -330,7 +337,7 @@ export default function FinSitePettyCash() {
     job: e.jobCode || '', po: e.jobCode || e.referenceNo ? poFor(e) : '', place: e.site?.siteCode || '', description: e.description,
   }));
   // The opening balance row sits where the period starts: top when oldest first, bottom when newest first.
-  const showOpening = !!range.start && !multiSite && tc.sort.key === 'date' && !colFiltered && !tc.search;
+  const showOpening = (!!range.start || bookOpening !== 0) && !multiSite && tc.sort.key === 'date' && !colFiltered && !tc.search;
   const openingAtTop = showOpening && tc.sort.dir === 'asc' && tc.page === 1;
   const openingAtBottom = showOpening && tc.sort.dir === 'desc' && tc.page === tc.totalPages;
   const openingRow = (
@@ -367,7 +374,7 @@ export default function FinSitePettyCash() {
 
       {tab === 'book' && (
         <div className={`grid grid-cols-2 gap-3 ${inTransit > 0 ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
-          <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={range.start ? 'Cash in hand at period start' : 'Start of the cash book'} />
+          <Tile label={`Opening balance · ${periodName}`} value={inr(opening)} tone={opening < 0 ? 'bad' : undefined} note={range.start ? 'Cash in hand at period start' : bookOpening ? 'Cash in hand at go-live' : 'Start of the cash book'} />
           <Tile label="Received" value={inr(received)} note={`${period.filter(e => e.type === RECEIVED).length} receipts`} />
           <Tile label="Spent" value={inr(spent)} note={`${spentRows.length} payments`} />
           <Tile label="Closing balance" value={inr(closing)} tone={closing < 0 ? 'bad' : undefined} note={closing < 0 ? 'Overspent — more paid out than received' : 'Cash in hand'} />

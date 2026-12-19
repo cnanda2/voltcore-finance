@@ -116,10 +116,14 @@ export async function checkEntry(db: any, input: EntryInput) {
 
 export interface BookRow { id: number; siteId: number | null; date: Date | string; type: string; amount: number }
 
-/** Running balance per site, in date order (ties by entry order). */
-export function withRunningBalance<T extends BookRow>(rows: T[]): (T & { balance: number })[] {
+/**
+ * Running balance per site, in date order (ties by entry order). `openings` is
+ * each site book's opening balance (FinCashBook.openingBalance, by siteId): a
+ * book started at go-live begins from the cash in hand that day, not from zero.
+ */
+export function withRunningBalance<T extends BookRow>(rows: T[], openings: Map<number, number> = new Map()): (T & { balance: number })[] {
   const sorted = [...rows].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime() || a.id - b.id)
-  const bal = new Map<number, number>()
+  const bal = new Map<number, number>(openings)
   return sorted.map(r => {
     const key = r.siteId ?? 0
     const next = Math.round(((bal.get(key) ?? 0) + (r.type === RECEIVED ? r.amount : -r.amount)) * 100) / 100

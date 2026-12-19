@@ -118,7 +118,8 @@ export async function acceptTransfer(pdb: any, id: number, actor: string) {
         const t = await tx.finCashTransfer.findUnique({ where: { id }, include: TRANSFER_INCLUDE })
         const site = t.toBook.site
         if (!site) throw new TransferError('This cash book is not linked to a site')
-        const date = new Date(now.toISOString().slice(0, 10))
+        // The server's calendar day (IST in production): toISOString would give the UTC day, a day early before 05:30.
+        const date = new Date(now.toLocaleDateString('en-CA'))
         const description = `Fund transfer ${t.transferNo} to ${site.siteCode}`
         const hoEntry = await tx.finCashEntry.create({
           data: {
