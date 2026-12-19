@@ -33,7 +33,7 @@ interface Entry {
 }
 interface Job { id: number; jobCode: string; siteId: number; description?: string | null; po?: { poNo: string } | null }
 interface FormState {
-  id?: number; date: string; type: string; category: string; site: string; accountType: string;
+  id?: number; voucherNo?: string; date: string; type: string; category: string; site: string; accountType: string;
   mode: string; description: string; amount: string; jobCode: string; referenceNo: string; remarks: string;
 }
 
@@ -66,6 +66,20 @@ async function api(method: string, body?: unknown, query = '') {
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.success) throw new Error(json.error || `Request failed (${res.status})`);
   return json;
+}
+
+/** The voucher number at the top of the entry form: the saved one when editing, the next free one for a new entry. */
+function VoucherBanner({ voucherNo, saved }: { voucherNo: string; saved: boolean }) {
+  const failed = voucherNo === 'unavailable';
+  return (
+    <div className="col-span-2 flex items-center justify-between rounded-lg border border-[#f5a623]/40 bg-[#f5a623]/5 px-3 py-2">
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8899aa]">Voucher No</span>
+      <span className="flex items-baseline gap-2">
+        <span data-testid="next-voucher" className="font-mono text-[15px] font-bold text-[#f5a623]">{failed ? '—' : voucherNo || '…'}</span>
+        <span className="text-[10px] text-[#5a6878]">{saved ? 'saved' : failed ? 'assigned when you save' : 'next number · confirmed on save'}</span>
+      </span>
+    </div>
+  );
 }
 
 function Tile({ label, value, tone, note }: { label: string; value: string; tone?: 'bad'; note?: string }) {
@@ -197,13 +211,15 @@ export default function FinHoPettyCash() {
     setNextVoucher('');
     if (!newEntryDate) return;
     let live = true;
-    api('GET', undefined, `?nextVoucher=${encodeURIComponent(newEntryDate)}`).then(j => { if (live) setNextVoucher(j.voucherNo || ''); }).catch(() => {});
+    api('GET', undefined, `?nextVoucher=${encodeURIComponent(newEntryDate)}`)
+      .then(j => { if (live) setNextVoucher(j.voucherNo || 'unavailable'); })
+      .catch(() => { if (live) setNextVoucher('unavailable'); });
     return () => { live = false; };
   }, [newEntryDate]);
 
   const openCreate = () => { setDocs([]); resetValidation(); setForm(blankForm()); };
   const openEdit = (e: Entry) => { setDocs([]); resetValidation(); setForm({
-    id: e.id, date: day(e.date), type: e.type, category: e.category, site: e.site, accountType: e.accountType,
+    id: e.id, voucherNo: e.voucherNo, date: day(e.date), type: e.type, category: e.category, site: e.site, accountType: e.accountType,
     mode: e.mode, description: e.description, amount: String(e.amount), jobCode: e.jobCode || '',
     referenceNo: poFor(e), remarks: e.remarks || '',
   }); };
@@ -452,11 +468,7 @@ export default function FinHoPettyCash() {
           <DialogHeader><DialogTitle>{form?.id ? 'Edit entry' : 'New HO petty cash entry'}</DialogTitle></DialogHeader>
           {form && (
             <div className="grid grid-cols-2 gap-3">
-              {!form.id && (
-                <div className="col-span-2 rounded-lg border border-[#252e3a] bg-[#0f1318] px-3 py-2 text-[11px] text-[#8899aa]">
-                  Voucher No: <span data-testid="next-voucher" className="font-mono text-[#f5a623]">{nextVoucher || '…'}</span> <span className="text-[#5a6878]">· confirmed on save</span>
-                </div>
-              )}
+              <VoucherBanner voucherNo={form.id ? form.voucherNo || '' : nextVoucher} saved={!!form.id} />
               <div className="col-span-2 flex rounded-lg border border-[#252e3a] p-0.5">
                 {[[DEBIT, 'Paid out (Debit)', ArrowUpRight], [CREDIT, 'Received (Credit)', ArrowDownLeft]].map(([v, label, Icon]: any) => (
                   <button key={v} type="button" onClick={() => setForm({ ...form, type: v })} className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] ${form.type === v ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa]'}`}><Icon size={12} />{label}</button>

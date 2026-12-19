@@ -33,7 +33,7 @@ interface Entry {
   description: string; siteId: number | null; jobCode: string | null; referenceNo: string | null; remarks: string | null;
   balance: number; site: Site | null; transferNo: string | null;
 }
-interface FormState { id?: number; siteId: string; date: string; type: string; category: string; jobCode: string; referenceNo: string; paymentMode: string; amount: string; description: string; remarks: string }
+interface FormState { id?: number; voucherNo?: string; siteId: string; date: string; type: string; category: string; jobCode: string; referenceNo: string; paymentMode: string; amount: string; description: string; remarks: string }
 
 const ALL = 'all';
 type ColKey = 'type' | 'head' | 'job' | 'po' | 'site' | 'details' | 'mode';
@@ -199,7 +199,9 @@ export default function FinSitePettyCash() {
     if (!newEntryKey) return;
     const [date, siteId] = newEntryKey.split('|');
     let live = true;
-    api('GET', undefined, `?nextVoucher=${encodeURIComponent(date)}&siteId=${siteId}`).then(j => { if (live) setNextVoucher(j.voucherNo || ''); }).catch(() => {});
+    api('GET', undefined, `?nextVoucher=${encodeURIComponent(date)}&siteId=${siteId}`)
+      .then(j => { if (live) setNextVoucher(j.voucherNo || 'unavailable'); })
+      .catch(() => { if (live) setNextVoucher('unavailable'); });
     return () => { live = false; };
   }, [newEntryKey]);
 
@@ -209,7 +211,7 @@ export default function FinSitePettyCash() {
     setForm(blankForm(writableSites.some(s => String(s.id) === siteFilter) ? siteFilter : writableSites.length === 1 ? String(writableSites[0].id) : ''));
   };
   const openEdit = (e: Entry) => { setDocs([]); resetValidation(); setForm({
-    id: e.id, siteId: String(e.siteId ?? ''), date: day(e.date), type: e.type, category: e.type === SPENT ? e.category || '' : '', jobCode: e.jobCode || '',
+    id: e.id, voucherNo: e.voucherNo, siteId: String(e.siteId ?? ''), date: day(e.date), type: e.type, category: e.type === SPENT ? e.category || '' : '', jobCode: e.jobCode || '',
     referenceNo: e.referenceNo || (e.jobCode ? parentPo(e.jobCode) : ''), paymentMode: e.paymentMode || 'Cash', amount: String(e.amount), description: e.description, remarks: e.remarks || '',
   }); };
 
@@ -490,11 +492,17 @@ export default function FinSitePettyCash() {
           <DialogHeader><DialogTitle>{form?.id ? 'Edit entry' : 'New site petty cash entry'}</DialogTitle></DialogHeader>
           {form && (
             <div className="grid grid-cols-2 gap-3">
-              {!form.id && (
-                <div className="col-span-2 rounded-lg border border-[#252e3a] bg-[#0f1318] px-3 py-2 text-[11px] text-[#8899aa]">
-                  Voucher No: <span data-testid="next-voucher" className="font-mono text-[#f5a623]">{form.siteId ? nextVoucher || '…' : 'choose the site'}</span> <span className="text-[#5a6878]">· confirmed on save</span>
-                </div>
-              )}
+              <div className="col-span-2 flex items-center justify-between rounded-lg border border-[#f5a623]/40 bg-[#f5a623]/5 px-3 py-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[#8899aa]">Voucher No</span>
+                <span className="flex items-baseline gap-2">
+                  <span data-testid="next-voucher" className="font-mono text-[15px] font-bold text-[#f5a623]">
+                    {form.id ? form.voucherNo : !form.siteId ? 'SPC/…' : nextVoucher === 'unavailable' ? '—' : nextVoucher || '…'}
+                  </span>
+                  <span className="text-[10px] text-[#5a6878]">
+                    {form.id ? 'saved' : !form.siteId ? 'choose the site — each site has its own series' : nextVoucher === 'unavailable' ? 'assigned when you save' : 'next number · confirmed on save'}
+                  </span>
+                </span>
+              </div>
               <div className="col-span-2 flex rounded-lg border border-[#252e3a] p-0.5">
                 {[[SPENT, 'Money spent'], [RECEIVED, 'Money received']].map(([v, label]) => (
                   <button key={v} type="button" onClick={() => setForm({ ...form, type: v })} className={`flex-1 rounded-md py-1.5 text-[12px] ${form.type === v ? 'bg-[#f5a623]/15 text-[#f5a623]' : 'text-[#8899aa]'}`}>{label}</button>
