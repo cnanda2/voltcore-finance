@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDbForRequest } from '@/lib/db'
 import { assertPermission, hasAllSitesPermission, isTenantAdmin } from '@/lib/fin-rbac'
-import { canWriteHo, lockedMessage, nextHoVoucher, transferNoOf } from '@/lib/cash-transfer'
+import { SITE_FUND_HEAD, TransferError, canWriteHo, createTransfer, lockedMessage, nextHoVoucher, siteBookForHoTags, transferNoOf } from '@/lib/cash-transfer'
 import { CREDIT, checkHoEntry, toHoEntries, type HoRecord } from '@/lib/ho-petty-cash'
 import { hoBook, headId, jobRef, poRef, siteTag, ENTRY_INCLUDE, flatten } from '@/lib/cash-book'
 
@@ -66,6 +66,15 @@ export async function GET(request: NextRequest) {
   }
 }
 
+/**
+ * SITE FUND paid to a site that keeps its own cash book is a fund transfer: it
+ * must reach that site's book. Returns the book when this entry is one.
+ */
+async function siteFundBook(pdb: any, d: HoRecord, columns: any) {
+  if (d.type === CREDIT || d.category !== SITE_FUND_HEAD) return null
+  return siteBookForHoTags(pdb, { locationSiteId: columns.locationSiteId, categorySiteId: columns.categorySiteId })
+}
+
 async function createEntry(pdb: any, data: any, actor: string) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const voucherNo = await nextHoVoucher(pdb, data.date)
@@ -128,10 +137,20 @@ export async function POST(request: NextRequest) {
     if ('error' in checked) return fail(checked.error)
     const columns = await entryColumns(pdb, checked.data)
     if ('error' in columns) return fail(columns.error)
+    // SITE FUND to a site with its own cash book goes to that site as an allocation;
+    // HO's book is debited when the site accepts (Fund Allocations tab).
+    const book = await siteFundBook(pdb, checked.data, columns.data)
+    if (book) {
+      const d = checked.data
+      const note = [d.description, d.remarks].filter(Boolean).join(' · ').slice(0, 500)
+      const transfer = await createTransfer(pdb, { bookId: book.id, date: d.date, amount: d.amount, paymentMode: d.paymentMode, note, actor })
+      return NextResponse.json({ success: true, transfer, siteBook: { code: book.code, name: book.name } }, { status: 201 })
+    }
     const record = await createEntry(pdb, columns.data, actor)
     if (!record) return fail('Could not allocate a voucher number — try again', 409)
     return NextResponse.json({ success: true, data: toHoEntries([record as any])[0] }, { status: 201 })
   } catch (error) {
+    if (error instanceof TransferError) return fail(error.message, error.status)
     console.error('Error creating HO petty cash entry:', error)
     return fail('Failed to save the entry', 500)
   }
@@ -166,6 +185,12 @@ export async function PUT(request: NextRequest) {
     if ('error' in checked) return fail(checked.error)
     const columns = await entryColumns(pdb, checked.data)
     if ('error' in columns) return fail(columns.error)
+    // Turning an entry into SITE FUND for a site with its own book would skip the site: allocate it instead.
+    // Old SITE FUND entries can still be corrected as long as they keep their site.
+    const book = await siteFundBook(pdb, checked.data, columns.data)
+    const wasSame = found.type !== CREDIT && found.head?.name === SITE_FUND_HEAD
+      && found.locationSiteId === columns.data.locationSiteId && found.categorySiteId === columns.data.categorySiteId
+    if (book && !wasSame) return fail(`SITE FUND for ${book.site?.siteCode ?? book.code} must go through its site cash book — record it as a new entry or use Fund Allocations, and the site accepts it`)
     const record = flatten(await pdb.finCashEntry.update({ where: { id }, data: columns.data, include: ENTRY_INCLUDE }))
     return NextResponse.json({ success: true, data: toHoEntries([record as any])[0] })
   } catch (error) {

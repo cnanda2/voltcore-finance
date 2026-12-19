@@ -16,6 +16,7 @@ import { nextPrefixedCode } from './auto-number'
 import { hasAllSitesPermission, isTenantAdmin } from './fin-rbac'
 import { hoBook, headId } from './cash-book'
 import { RECEIPT_HEAD } from './site-petty-cash'
+import { emitNotification, inr } from './notification-bus'
 
 export const PENDING = 'Pending'
 export const ACCEPTED = 'Accepted'
@@ -63,6 +64,7 @@ export function flattenTransfer(t: any) {
     transferNo: t.transferNo,
     date: t.date,
     amount: t.amount,
+    paymentMode: t.paymentMode ?? 'CASH',
     status: t.status,
     note: t.note,
     createdBy: t.createdBy,
@@ -96,6 +98,67 @@ async function usualCategory(db: any, hoSiteId: number | null): Promise<number |
   return rows[0]?.categorySiteId ?? hoSiteId
 }
 
+/** HO modes are upper case (CASH, CHEQUE, ONLINE); site books use Cash, Cheque, UPI, NEFT, RTGS. */
+const siteMode = (m: string) => {
+  const u = String(m || 'CASH').toUpperCase()
+  return ['UPI', 'NEFT', 'RTGS'].includes(u) ? u : u.charAt(0) + u.slice(1).toLowerCase()
+}
+
+const BOOK_PICK = { id: true, code: true, name: true, site: { select: { siteCode: true, name: true } } } as const
+
+async function bookForTag(db: any, tagSiteId: number) {
+  const byTag = await db.finCashBook.findFirst({ where: { kind: 'SITE', status: 'Active', hoSiteId: tagSiteId }, select: BOOK_PICK })
+  return byTag ?? db.finCashBook.findFirst({ where: { kind: 'SITE', status: 'Active', siteId: tagSiteId }, select: BOOK_PICK })
+}
+
+/**
+ * The site cash book an HO SITE FUND entry is meant for, from its HO tags:
+ * the Site tag (GAP → GAP book, BALCO → SITE-004 book via hoSiteId); with no
+ * Site tag, the Category, then the Site that Category's SITE FUND entries
+ * always went to (ADITYA ALUMINIUM LAPANGA → GAP). null = no site book, so the
+ * entry stays an ordinary HO payment (HILTI, ATMASTCO, ... until they get books).
+ */
+export async function siteBookForHoTags(db: any, tags: { locationSiteId: number | null; categorySiteId: number | null }) {
+  if (tags.locationSiteId) return bookForTag(db, tags.locationSiteId)
+  if (!tags.categorySiteId) return null
+  const own = await bookForTag(db, tags.categorySiteId)
+  if (own) return own
+  const sites = await db.finCashEntry.groupBy({
+    by: ['locationSiteId'],
+    where: { categorySiteId: tags.categorySiteId, head: { scope: 'HO', name: SITE_FUND_HEAD }, locationSiteId: { not: null } },
+  })
+  return sites.length === 1 ? bookForTag(db, sites[0].locationSiteId) : null
+}
+
+/** A Pending allocation to a site book; tells the site's Site Manager. Nothing is posted until they accept. */
+export async function createTransfer(pdb: any, input: { bookId: number; date: Date; amount: number; paymentMode?: string; note?: string | null; actor: string }) {
+  let created: any = null
+  for (let attempt = 0; attempt < 4 && !created; attempt++) {
+    try {
+      created = await pdb.finCashTransfer.create({
+        data: {
+          transferNo: await nextTransferNo(pdb, input.date), date: input.date, amount: input.amount,
+          paymentMode: String(input.paymentMode || 'CASH').toUpperCase(), toBookId: input.bookId, status: PENDING,
+          note: input.note || null, createdBy: input.actor || null,
+        },
+        include: TRANSFER_INCLUDE,
+      })
+    } catch (e: any) {
+      if (e?.code !== 'P2002') throw e
+    }
+  }
+  if (!created) throw new TransferError('Could not allocate a transfer number — try again', 409)
+  const t = flattenTransfer(created)
+  await emitNotification(pdb, {
+    entityType: 'FinCashTransfer', entityId: String(t.id),
+    title: `Fund allocation ${t.transferNo}`,
+    message: `Head Office has allocated ${inr(t.amount)} to your Site Petty Cash Account. Do you want to Accept or Reject this amount?`,
+    type: 'warning', priority: 'P1', siteCode: t.siteCode, amount: t.amount, link: 'fin-petty-cash-site', actorEmail: input.actor,
+    recipients: [`role:SITE_MGR:site:${t.siteCode}`],
+  })
+  return t
+}
+
 export class TransferError extends Error {
   constructor(message: string, public status = 400) { super(message) }
 }
@@ -120,7 +183,7 @@ export async function acceptTransfer(pdb: any, id: number, actor: string) {
         if (!site) throw new TransferError('This cash book is not linked to a site')
         // The server's calendar day (IST in production): toISOString would give the UTC day, a day early before 05:30.
         const date = new Date(now.toLocaleDateString('en-CA'))
-        const description = `Fund transfer ${t.transferNo} to ${site.siteCode}`
+        const description = `Fund transfer ${t.transferNo} to ${site.siteCode}${t.note ? ` — ${t.note}` : ''}`.slice(0, 200)
         const hoEntry = await tx.finCashEntry.create({
           data: {
             voucherNo: await nextHoVoucher(tx, date),
@@ -129,7 +192,7 @@ export async function acceptTransfer(pdb: any, id: number, actor: string) {
             headId: await headId(tx, 'HO', SITE_FUND_HEAD),
             categorySiteId: await usualCategory(tx, t.toBook.hoSiteId),
             locationSiteId: t.toBook.hoSiteId ?? null,
-            paymentMode: 'CASH', description, remarks: t.note || null, createdBy: actor || null,
+            paymentMode: t.paymentMode || 'CASH', description, remarks: t.note || null, createdBy: actor || null,
           },
           select: { id: true, voucherNo: true },
         })
@@ -139,7 +202,7 @@ export async function acceptTransfer(pdb: any, id: number, actor: string) {
             bookId: t.toBookId,
             date, type: 'Credit', amount: t.amount,
             headId: await headId(tx, 'SITE', RECEIPT_HEAD, true),
-            paymentMode: 'Cash', description: `From Head Office (${t.transferNo})`, remarks: t.note || null, createdBy: actor || null,
+            paymentMode: siteMode(t.paymentMode), description: `From Head Office (${t.transferNo})`, remarks: t.note || null, createdBy: actor || null,
           },
           select: { id: true, voucherNo: true },
         })

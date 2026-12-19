@@ -6,8 +6,9 @@ import { MAX_AMOUNT, TEXT_MAX } from '@/lib/field-rules'
 import { emitNotification, FIN_TEAM, inr } from '@/lib/notification-bus'
 import {
   PENDING, REJECTED, CANCELLED, TRANSFER_INCLUDE, TransferError,
-  acceptTransfer, canWriteHo, flattenTransfer, nextTransferNo,
+  acceptTransfer, canWriteHo, createTransfer, flattenTransfer, nextTransferNo,
 } from '@/lib/cash-transfer'
+import { HO_MODES } from '@/lib/ho-petty-cash'
 
 export const dynamic = 'force-dynamic'
 
@@ -95,29 +96,13 @@ export async function POST(request: NextRequest) {
     const note = String(body.note ?? '').trim()
     if (note.length > TEXT_MAX.remarks) return fail(`Note must be at most ${TEXT_MAX.remarks} characters`)
 
-    let created: any = null
-    for (let attempt = 0; attempt < 4 && !created; attempt++) {
-      try {
-        created = await pdb.finCashTransfer.create({
-          data: { transferNo: await nextTransferNo(pdb, date), date, amount, toBookId: book.id, status: PENDING, note: note || null, createdBy: actor || null },
-          include: TRANSFER_INCLUDE,
-        })
-      } catch (e: any) {
-        if (e?.code !== 'P2002') throw e
-      }
-    }
-    if (!created) return fail('Could not allocate a transfer number — try again', 409)
+    const paymentMode = String(body.paymentMode ?? 'CASH').trim().toUpperCase() || 'CASH'
+    if (!(HO_MODES as readonly string[]).includes(paymentMode)) return fail(`Mode must be one of ${HO_MODES.join(', ')}`)
 
-    const siteCode = book.site.siteCode
-    await emitNotification(pdb, {
-      entityType: 'FinCashTransfer', entityId: String(created.id),
-      title: `Fund allocation ${created.transferNo}`,
-      message: `Head Office has allocated ${inr(amount)} to your Site Petty Cash Account. Do you want to Accept or Reject this amount?`,
-      type: 'warning', priority: 'P1', siteCode, amount, link: 'fin-petty-cash-site', actorEmail: actor,
-      recipients: [`role:SITE_MGR:site:${siteCode}`],
-    })
-    return NextResponse.json({ success: true, data: flattenTransfer(created) }, { status: 201 })
+    const data = await createTransfer(pdb, { bookId: book.id, date, amount, paymentMode, note, actor })
+    return NextResponse.json({ success: true, data }, { status: 201 })
   } catch (error) {
+    if (error instanceof TransferError) return fail(error.message, error.status)
     console.error('Error creating fund transfer:', error)
     return fail('Failed to save the allocation', 500)
   }

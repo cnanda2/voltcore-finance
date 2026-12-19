@@ -23,8 +23,14 @@
  * Fill in SITES below once the client confirms TSPL and LIPL's full names and
  * the login emails; until then the defaults (firstname.lastname@voltcore.in) apply.
  *
- *   npx tsx scripts/seed-site-cash-users.ts            # show what would change
- *   npx tsx scripts/seed-site-cash-users.ts --apply    # make the changes
+ *   npx tsx scripts/seed-site-cash-users.ts                         # show what would change
+ *   npx tsx scripts/seed-site-cash-users.ts --apply                 # make the changes
+ *   npx tsx scripts/seed-site-cash-users.ts --books-only --apply    # sites, books and HO tags only, no logins
+ *
+ * --books-only lets HO transfers reach GAP, WORKSHOP and BALCO (SITE-004)
+ * before the client confirms the people: HO can allocate and the site book
+ * shows the amount as pending. Accepting needs that site's Site Manager login
+ * (SITE-004 already has one), so run the full script once the details arrive.
  */
 import { readFileSync, appendFileSync } from 'fs'
 import { join } from 'path'
@@ -46,6 +52,7 @@ function loadEnv() {
 loadEnv()
 
 const APPLY = process.argv.includes('--apply')
+const BOOKS_ONLY = process.argv.includes('--books-only')
 const TENANT_SLUG = 'voltcore'
 const ORG_ROLE = 'Site Incharge (Operations)' // defined in scripts/seed-role-users.ts
 // Used only if that role does not exist yet; an existing role is never changed here.
@@ -59,6 +66,7 @@ const DESIGNATION = 'Site Incharge'
 interface SiteSpec {
   siteCode: string
   siteName: string // used only when the site is created
+  bookName?: string // the cash book's name, as HO knows the site (default: the site name)
   hoSiteCode: string // the HO "Site" tag for this book
   opening?: { amount: number; date: string } // cash in hand at go-live (YYYY-MM-DD); left unset until the site counts it
   person: { firstName: string; lastName: string; email: string; employeeCode: string; phone?: string }
@@ -68,7 +76,7 @@ interface SiteSpec {
 // site's cash in hand at go-live (add opening: { amount, date: 'YYYY-MM-DD' }).
 const SITES: SiteSpec[] = [
   { siteCode: 'TSPL', siteName: 'TSPL', hoSiteCode: 'TSPL', person: { firstName: 'Alka', lastName: 'Nayak', email: 'alka.nayak@voltcore.in', employeeCode: 'SCP-TSPL' } },
-  { siteCode: 'GAP', siteName: 'GAP', hoSiteCode: 'GAP', person: { firstName: 'Rajesh', lastName: 'Ranjan', email: 'rajesh.ranjan@voltcore.in', employeeCode: 'SCP-GAP' } },
+  { siteCode: 'GAP', siteName: 'GAP', bookName: 'Aditya Aluminium, Lapanga (GAP)', hoSiteCode: 'GAP', person: { firstName: 'Rajesh', lastName: 'Ranjan', email: 'rajesh.ranjan@voltcore.in', employeeCode: 'SCP-GAP' } },
   { siteCode: 'LIPL', siteName: 'LIPL', hoSiteCode: 'LIPL', person: { firstName: 'Preetam', lastName: 'Das', email: 'preetam.das@voltcore.in', employeeCode: 'SCP-LIPL' } },
   { siteCode: 'WORKSHOP', siteName: 'WORKSHOP', hoSiteCode: 'WORKSHOP', person: { firstName: 'Suraj', lastName: 'Kumar', email: 'suraj.kumar@voltcore.in', employeeCode: 'SCP-WORKSHOP' } },
 ]
@@ -93,11 +101,16 @@ async function ensureSite(code: string, name: string) {
   return db.finSite.create({ data: { siteCode: code, name, status: 'Active' } })
 }
 
-async function ensureBook(site: { id: number; siteCode: string; name: string }, hoSiteId: number, opening?: SiteSpec['opening']) {
+async function ensureBook(site: { id: number; siteCode: string; name: string }, hoSiteId: number, opening?: SiteSpec['opening'], bookName?: string) {
+  const name = bookName || `${site.name} cash book`
   const open = opening ? { openingBalance: opening.amount, openingDate: new Date(opening.date) } : {}
   if (opening && (!Number.isFinite(opening.amount) || opening.amount < 0 || Number.isNaN(open.openingDate!.getTime()))) throw new Error(`Bad opening balance for ${site.siteCode}`)
   const book = site.id > 0 ? await db.finCashBook.findUnique({ where: { siteId: site.id } }) : null
   if (book) {
+    if (bookName && book.name !== name) {
+      log(`rename ${book.code} cash book to "${name}"`)
+      if (APPLY) await db.finCashBook.update({ where: { id: book.id }, data: { name } })
+    }
     if (book.hoSiteId !== hoSiteId) {
       log(`set HO tag of ${book.code} cash book`)
       if (APPLY) await db.finCashBook.update({ where: { id: book.id }, data: { hoSiteId } })
@@ -109,8 +122,8 @@ async function ensureBook(site: { id: number; siteCode: string; name: string }, 
     return
   }
   if (await db.finCashBook.findUnique({ where: { code: site.siteCode } })) throw new Error(`A cash book with code ${site.siteCode} exists for another site — fix that first.`)
-  log(`create cash book ${site.siteCode}${opening ? ` with opening balance ${opening.amount} on ${opening.date}` : ''}`)
-  if (APPLY) await db.finCashBook.create({ data: { code: site.siteCode, name: `${site.name} cash book`, kind: 'SITE', siteId: site.id, hoSiteId, ...open } })
+  log(`create cash book ${site.siteCode} "${name}"${opening ? ` with opening balance ${opening.amount} on ${opening.date}` : ''}`)
+  if (APPLY) await db.finCashBook.create({ data: { code: site.siteCode, name, kind: 'SITE', siteId: site.id, hoSiteId, ...open } })
 }
 
 async function main() {
@@ -124,7 +137,7 @@ async function main() {
   if (!APPLY) console.log('Dry run — nothing is saved. Add --apply to make these changes.\n')
 
   // Never take over a login or employee code that belongs to someone else.
-  for (const s of SITES) {
+  for (const s of BOOKS_ONLY ? [] : SITES) {
     const p = s.person
     const emp = await db.employee.findUnique({ where: { employeeCode: p.employeeCode }, select: { email: true } })
     if (emp?.email && emp.email !== p.email) throw new Error(`Employee ${p.employeeCode} already belongs to ${emp.email}.`)
@@ -132,18 +145,19 @@ async function main() {
     if (login && login.name !== `${p.firstName} ${p.lastName}`) throw new Error(`Login ${p.email} already exists for ${login.name} — refusing to overwrite it.`)
   }
 
-  const orgRole = await sadb.orgRole.findUnique({ where: { tenantId_name: { tenantId: tenant.id, name: ORG_ROLE } } })
+  const orgRole = BOOKS_ONLY ? null : await sadb.orgRole.findUnique({ where: { tenantId_name: { tenantId: tenant.id, name: ORG_ROLE } } })
     ?? (APPLY
       ? await sadb.orgRole.create({ data: { tenantId: tenant.id, name: ORG_ROLE, maxUsers: 0, isActive: true, ...ORG_ROLE_DEFAULT } })
       : null)
-  if (!orgRole) log(`create menu role ${ORG_ROLE}`)
+  if (!orgRole && !BOOKS_ONLY) log(`create menu role ${ORG_ROLE}`)
 
   const results: string[] = []
   for (const s of SITES) {
     const site = await ensureSite(s.siteCode, s.siteName)
     const hoSite = s.hoSiteCode === s.siteCode ? site : await db.finSite.findUnique({ where: { siteCode: s.hoSiteCode } })
     if (!hoSite) throw new Error(`HO site tag ${s.hoSiteCode} is not in Master Setup › Sites.`)
-    await ensureBook(site, hoSite.id, s.opening)
+    await ensureBook(site, hoSite.id, s.opening, s.bookName)
+    if (BOOKS_ONLY) continue
 
     const p = s.person
     const fullName = `${p.firstName} ${p.lastName}`

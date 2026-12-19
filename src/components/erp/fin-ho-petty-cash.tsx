@@ -237,6 +237,16 @@ export default function FinHoPettyCash() {
     try {
       const body = { ...form, amount: Number(form.amount) };
       const res = await api(form.id ? 'PUT' : 'POST', body);
+      if (res.transfer) {
+        // SITE FUND to a site with its own cash book became an allocation to that site.
+        const t = res.transfer;
+        toast.success(`${inr(t.amount)} sent to ${t.siteCode} Site Petty Cash as ${t.transferNo}. Both books are updated when ${t.siteCode} accepts — see Fund Allocations.`, { duration: 8000 });
+        if (docs.length) toast.error('Documents were not attached: attach them to the HO entry once the site accepts');
+        setForm(null);
+        setDocs([]);
+        await Promise.all([load(), transfers.reload()]);
+        return;
+      }
       const entryId: number | undefined = form.id ?? res.data?.id;
       const failed = !form.id && docs.length && entryId ? await uploadCashAttachments(entryId, docs) : 0;
       toast.success(form.id ? 'Entry updated' : `Entry ${res.data?.voucherNo} saved`);
@@ -324,6 +334,9 @@ export default function FinHoPettyCash() {
   const categoryOptions = withValue(masterSites, form?.category || '');
   const modeOptions = withValue(HO_MODES, form?.mode || 'CASH');
   const formJob = form?.jobCode ? jobMaster.get(form.jobCode) : undefined;
+  // A new SITE FUND payment to a site with its own cash book is sent there as an allocation (the server decides; this is the hint).
+  const siteFundTo = form && !form.id && form.type === DEBIT && form.accountType.trim().toUpperCase() === 'SITE FUND' && form.site
+    ? transfers.books.find(b => [b.hoSite, b.siteName, b.siteCode].some(v => v && v.toLowerCase() === form.site.toLowerCase())) : undefined;
 
   return (
     <div className="space-y-4 p-6">
@@ -486,6 +499,12 @@ export default function FinHoPettyCash() {
                   <option value="">—</option>
                   {siteOptions.map(s => <option key={s} value={s}>{s}</option>)}
                 </select></div>
+              {siteFundTo && (
+                <div className="col-span-2 rounded-lg border border-[#00d4ff]/40 bg-[#00d4ff]/5 px-3 py-2 text-[11px] text-[#8899aa]">
+                  SITE FUND to <span className="font-semibold text-[#e2e8f0]">{siteFundTo.name}</span> goes to its Site Petty Cash as a fund allocation (FT number on save).
+                  It shows there at once as pending; HO and site balances change when the site accepts.
+                </div>
+              )}
               <div><label className={lbl}>Job Code <span className="normal-case text-[#5a6878]">· Job Master</span></label>
                 <select value={form.jobCode} onChange={e => {
                   const code = e.target.value;

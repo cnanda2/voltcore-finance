@@ -13,10 +13,11 @@ import { getCurrentUserEmail } from '@/lib/current-user';
 import { checkAmount, checkDate, checkText, TEXT_MAX } from '@/lib/field-rules';
 import { FieldError, fieldBorderError } from '@/components/ui/field-error';
 import { downloadExcel, downloadPDF } from './report-utils';
+import { HO_MODES } from '@/lib/ho-petty-cash';
 import { day, inRange, type DayRange } from './petty-cash-period';
 
 export interface Transfer {
-  id: number; transferNo: string; date: string; amount: number; status: string; note: string | null;
+  id: number; transferNo: string; date: string; amount: number; paymentMode: string; status: string; note: string | null;
   createdBy: string | null; decidedBy: string | null; decidedAt: string | null; rejectReason: string | null; createdAt: string;
   bookId: number; bookName: string; siteId: number | null; siteCode: string | null; siteName: string | null; hoSite: string | null;
   hoVoucherNo: string | null; siteVoucherNo: string | null;
@@ -78,7 +79,7 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`vc-badge ${STATUS_TONE[status] ?? 'bg-[#252e3a] text-[#8899aa]'}`}>{status}</span>;
 }
 
-interface AllocForm { bookId: string; amount: string; date: string; note: string }
+interface AllocForm { bookId: string; amount: string; date: string; paymentMode: string; note: string }
 
 export function HoFundAllocations({ transfers, books, canAllocate, range, periodName, reload, onPosted }: {
   transfers: Transfer[]; books: TransferBook[]; canAllocate: boolean; range: DayRange; periodName: string;
@@ -118,7 +119,7 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
     if (Object.values(errors).some(Boolean)) { toast.error('Check the highlighted fields'); return; }
     setBusy(true);
     try {
-      const res = await call('POST', { bookId: Number(form.bookId), amount: Number(form.amount), date: form.date, note: form.note });
+      const res = await call('POST', { bookId: Number(form.bookId), amount: Number(form.amount), date: form.date, paymentMode: form.paymentMode, note: form.note });
       toast.success(`Allocation ${res.data.transferNo} sent to ${res.data.siteCode} — waiting for the site to accept`);
       setForm(null);
       await reload();
@@ -141,13 +142,13 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
     }
   };
 
-  const headers = ['Transfer No', 'Date', 'Site', 'Cash book', 'Amount', 'Status', 'Note', 'Decided by', 'Decided at', 'Reject reason', 'HO voucher', 'Site voucher'];
+  const headers = ['Transfer No', 'Date', 'Site', 'Cash book', 'Amount', 'Mode', 'Status', 'Note', 'Decided by', 'Decided at', 'Reject reason', 'HO voucher', 'Site voucher'];
   const asRow = (t: Transfer, money: (n: number) => string | number) => [
-    t.transferNo, day(t.date), t.siteCode ?? '', t.bookName, money(t.amount), t.status, t.note ?? '',
+    t.transferNo, day(t.date), t.siteCode ?? '', t.bookName, money(t.amount), t.paymentMode, t.status, t.note ?? '',
     t.decidedBy ?? '', when(t.decidedAt), t.rejectReason ?? '', t.hoVoucherNo ?? '', t.siteVoucherNo ?? '',
   ];
   const fileBase = `fund-allocations-${status === 'all' ? 'all' : status.toLowerCase()}`;
-  const exportExcel = () => (rows.length ? downloadExcel(rows.map(t => asRow(t, n => n)), headers, `${fileBase}.xlsx`, 'Fund Allocations', { statusColumn: 6, numericColumns: [5] }) : toast.error('Nothing to export'));
+  const exportExcel = () => (rows.length ? downloadExcel(rows.map(t => asRow(t, n => n)), headers, `${fileBase}.xlsx`, 'Fund Allocations', { statusColumn: 7, numericColumns: [5] }) : toast.error('Nothing to export'));
   const exportPdf = () => (rows.length ? downloadPDF(rows.map(t => asRow(t, rs)), headers, `${fileBase}.pdf`, `Fund Allocations · ${periodName}${status === 'all' ? '' : ` · ${status}`}`) : toast.error('Nothing to export'));
 
   const sel = 'bg-[#0f1318] border border-[#252e3a] rounded-lg px-2.5 py-1.5 text-[11px] text-[#e2e8f0] focus:border-[#f5a623] focus:outline-none';
@@ -179,7 +180,7 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
             </div>
             <button onClick={exportExcel} className="vc-btn-ghost flex items-center gap-1.5"><Download size={13} /> Excel</button>
             <button onClick={exportPdf} className="vc-btn-ghost flex items-center gap-1.5"><FileText size={13} /> PDF</button>
-            {canAllocate && <button onClick={() => { setSubmitted(false); setNextNo(''); setForm({ bookId: books.length === 1 ? String(books[0].id) : '', amount: '', date: todayStr(), note: '' }); }} className="vc-btn-primary flex items-center gap-1.5"><Plus size={13} /> New allocation</button>}
+            {canAllocate && <button onClick={() => { setSubmitted(false); setNextNo(''); setForm({ bookId: books.length === 1 ? String(books[0].id) : '', amount: '', date: todayStr(), paymentMode: 'CASH', note: '' }); }} className="vc-btn-primary flex items-center gap-1.5"><Plus size={13} /> New allocation</button>}
           </div>
         </div>
         <div className="overflow-x-auto">
@@ -192,7 +193,7 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
                 <tr key={t.id} className="hover:bg-[#141920]">
                   <td className="whitespace-nowrap px-3 py-2 font-mono text-[#f5a623]">{t.transferNo}</td>
                   <td className="whitespace-nowrap px-3 py-2 font-mono text-[#8899aa]">{day(t.date)}</td>
-                  <td className="whitespace-nowrap px-3 py-2 text-[#e2e8f0]" title={t.bookName}>{t.siteCode}{t.siteName ? ` — ${t.siteName}` : ''}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-[#e2e8f0]" title={t.bookName}>{t.siteCode} — {t.bookName.replace(/ cash book$/i, '') || t.siteName}</td>
                   <td className="whitespace-nowrap px-3 py-2 text-right font-mono text-[#e2e8f0]">{inr(t.amount)}</td>
                   <td className="px-3 py-2"><StatusBadge status={t.status} /></td>
                   <td className="max-w-[240px] truncate px-3 py-2 text-[#8899aa]" title={t.rejectReason ? `Rejected: ${t.rejectReason}` : t.note ?? ''}>
@@ -222,13 +223,17 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
               <div className="col-span-2"><label className={lbl}>Site cash book *</label>
                 <select value={form.bookId} onChange={e => setForm({ ...form, bookId: e.target.value })} className={`${inp} ${fieldBorderError(err('bookId'))}`}>
                   <option value="">Select site</option>
-                  {books.map(b => <option key={b.id} value={String(b.id)}>{b.siteCode} — {b.siteName}{b.hoSite && b.hoSite !== b.siteCode ? ` (HO site ${b.hoSite})` : ''}</option>)}
+                  {books.map(b => <option key={b.id} value={String(b.id)}>{b.siteCode} — {b.name}{b.hoSite && b.hoSite !== b.siteCode ? ` (HO site ${b.hoSite})` : ''}</option>)}
                 </select><FieldError message={err('bookId')} />
                 {books.length === 0 && <p className="mt-1 text-[10px] text-[#5a6878]">No site cash books yet — a site gets one with its first entry or from the site users script.</p>}
               </div>
               <div><label className={lbl}>Amount (₹) *</label><input type="number" min="0" step="0.01" inputMode="decimal" value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} className={`${inp} ${fieldBorderError(err('amount'))}`} /><FieldError message={err('amount')} /></div>
               <div><label className={lbl}>Date *</label><input type="date" max={todayStr()} value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} className={`${inp} ${fieldBorderError(err('date'))}`} /><FieldError message={err('date')} /></div>
-              <div className="col-span-2"><label className={lbl}>Note</label><input value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} placeholder="e.g. For December labour advances" className={`${inp} ${fieldBorderError(err('note'))}`} /><FieldError message={err('note')} /></div>
+              <div><label className={lbl}>Mode *</label>
+                <select value={form.paymentMode} onChange={e => setForm({ ...form, paymentMode: e.target.value })} className={inp}>
+                  {HO_MODES.map(m => <option key={m} value={m}>{m}</option>)}
+                </select></div>
+              <div><label className={lbl}>Note</label><input value={form.note} onChange={e => setForm({ ...form, note: e.target.value })} placeholder="e.g. For December labour advances" className={`${inp} ${fieldBorderError(err('note'))}`} /><FieldError message={err('note')} /></div>
               <p className="col-span-2 text-[10px] text-[#5a6878]">The site&apos;s Site Manager is notified. HO and site balances change only when they accept; until then the amount shows as in transit.</p>
             </div>
           )}
