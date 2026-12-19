@@ -132,6 +132,12 @@ export async function siteBookForHoTags(db: any, tags: { locationSiteId: number 
 
 /** A Pending allocation to a site book; tells the site's Site Manager. Nothing is posted until they accept. */
 export async function createTransfer(pdb: any, input: { bookId: number; date: Date; amount: number; paymentMode?: string; note?: string | null; actor: string }) {
+  // An allocation nobody can accept would sit in transit for ever.
+  const book = await pdb.finCashBook.findUnique({ where: { id: input.bookId }, select: { code: true, site: { select: { siteCode: true } } } })
+  const siteCode = book?.site?.siteCode ?? book?.code ?? null
+  if (!decidersFor(await siteManagersBySite(pdb), siteCode, input.actor).length) {
+    throw new TransferError(`${siteCode} has no Site Manager (other than you) who could accept this — assign one in Finance Access Control first`)
+  }
   let created: any = null
   for (let attempt = 0; attempt < 4 && !created; attempt++) {
     try {
@@ -157,6 +163,34 @@ export async function createTransfer(pdb: any, input: { bookId: number; date: Da
     recipients: [`role:SITE_MGR:site:${t.siteCode}`],
   })
   return t
+}
+
+/**
+ * Who can accept each site's allocations: active SITE_MGR holders for that site,
+ * plus all-sites Site Managers. Used to refuse allocations nobody could accept
+ * and to show HO whom a pending one is waiting for.
+ */
+export async function siteManagersBySite(db: any): Promise<{ bySite: Map<string, string[]>; allSites: string[] }> {
+  const rows = await db.finUserRole.findMany({
+    where: { isActive: true, role: { code: 'SITE_MGR', isActive: true } },
+    select: { userEmail: true, siteCode: true },
+  })
+  const bySite = new Map<string, string[]>()
+  const allSites: string[] = []
+  for (const r of rows) {
+    const email = String(r.userEmail).toLowerCase()
+    if (!r.siteCode) { if (!allSites.includes(email)) allSites.push(email); continue }
+    const list = bySite.get(r.siteCode) ?? []
+    if (!list.includes(email)) list.push(email)
+    bySite.set(r.siteCode, list)
+  }
+  return { bySite, allSites }
+}
+
+/** The people who may decide an allocation to this site — never the person who made it. */
+export function decidersFor(m: { bySite: Map<string, string[]>; allSites: string[] }, siteCode: string | null, createdBy?: string | null) {
+  const me = String(createdBy ?? '').toLowerCase()
+  return [...new Set([...(siteCode ? m.bySite.get(siteCode) ?? [] : []), ...m.allSites])].filter(e => e !== me)
 }
 
 export class TransferError extends Error {

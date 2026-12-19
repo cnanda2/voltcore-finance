@@ -505,7 +505,9 @@ export default function FinHoPettyCash() {
               {siteFundTo && (
                 <div className="col-span-2 rounded-lg border border-[#00d4ff]/40 bg-[#00d4ff]/5 px-3 py-2 text-[11px] text-[#8899aa]">
                   SITE FUND to <span className="font-semibold text-[#e2e8f0]">{siteFundTo.name}</span> goes to its Site Petty Cash as a fund allocation (FT number on save).
-                  It shows there at once as pending; HO and site balances change when the site accepts.
+                  {siteFundTo.managers.length
+                    ? ' It shows there at once as pending; HO and site balances change when the site accepts.'
+                    : <span className="text-[#ff8a65]"> This site has no Site Manager to accept it yet, so it cannot be saved — assign one in Finance Access Control.</span>}
                 </div>
               )}
               <div><label className={lbl}>Job Code <span className="normal-case text-[#5a6878]">· Job Master</span></label>

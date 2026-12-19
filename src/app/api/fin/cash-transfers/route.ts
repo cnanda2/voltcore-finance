@@ -6,7 +6,7 @@ import { MAX_AMOUNT, TEXT_MAX } from '@/lib/field-rules'
 import { emitNotification, FIN_TEAM, inr } from '@/lib/notification-bus'
 import {
   PENDING, REJECTED, CANCELLED, TRANSFER_INCLUDE, TransferError,
-  acceptTransfer, canWriteHo, createTransfer, flattenTransfer, nextTransferNo,
+  acceptTransfer, canWriteHo, createTransfer, decidersFor, flattenTransfer, nextTransferNo, siteManagersBySite,
 } from '@/lib/cash-transfer'
 import { HO_MODES } from '@/lib/ho-petty-cash'
 
@@ -53,16 +53,23 @@ export async function GET(request: NextRequest) {
 
     const where: any = scope === 'all' ? {} : { toBook: { site: { siteCode: { in: scope } } } }
     const rows = await pdb.finCashTransfer.findMany({ where, include: TRANSFER_INCLUDE, orderBy: [{ date: 'desc' }, { id: 'desc' }] })
+    const managers = canAllocate ? await siteManagersBySite(pdb) : null
     const books = canAllocate
       ? (await pdb.finCashBook.findMany({
           where: { kind: 'SITE', status: 'Active' },
           select: { id: true, code: true, name: true, site: { select: { siteCode: true, name: true } }, hoSite: { select: { name: true } } },
           orderBy: { code: 'asc' },
-        })).map((b: any) => ({ id: b.id, code: b.code, name: b.name, siteCode: b.site?.siteCode ?? b.code, siteName: b.site?.name ?? b.name, hoSite: b.hoSite?.name ?? null }))
+        })).map((b: any) => ({ id: b.id, code: b.code, name: b.name, siteCode: b.site?.siteCode ?? b.code, siteName: b.site?.name ?? b.name, hoSite: b.hoSite?.name ?? null,
+          // Site Managers other than the person allocating: without one, nobody could accept.
+          managers: decidersFor(managers!, b.site?.siteCode ?? null, actor) }))
       : []
     return NextResponse.json({
       success: true,
-      data: rows.map(flattenTransfer),
+      // HO also sees whom each pending allocation is waiting for.
+      data: rows.map((r: any) => {
+        const t = flattenTransfer(r)
+        return managers && t.status === PENDING ? { ...t, waitingFor: decidersFor(managers, t.siteCode, t.createdBy) } : t
+      }),
       books,
       canAllocate,
       decideSites: await siteManagerSites(pdb, actor),
@@ -143,6 +150,11 @@ export async function PATCH(request: NextRequest) {
     const sites = await siteManagerSites(pdb, actor)
     if (!denied.allowed || (sites !== 'all' && !(siteCode && sites.includes(siteCode)))) {
       return fail(`Only the Site Manager of ${siteCode || 'this site'} can accept or reject its allocations`, 403)
+    }
+    // Segregation of duties: whoever allocated cannot also accept or reject it.
+    const sessionEmail = (request.cookies.get('erp_user_email')?.value || actor).trim().toLowerCase()
+    if (t.createdBy && sessionEmail === t.createdBy.trim().toLowerCase()) {
+      return fail('You made this allocation, so you cannot accept or reject it — the site\'s Site Manager must', 403)
     }
 
     let data: any

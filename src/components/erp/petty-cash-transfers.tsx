@@ -21,8 +21,9 @@ export interface Transfer {
   createdBy: string | null; decidedBy: string | null; decidedAt: string | null; rejectReason: string | null; createdAt: string;
   bookId: number; bookName: string; siteId: number | null; siteCode: string | null; siteName: string | null; hoSite: string | null;
   hoVoucherNo: string | null; siteVoucherNo: string | null;
+  waitingFor?: string[]; // HO only: who can accept a pending allocation
 }
-export interface TransferBook { id: number; code: string; name: string; siteCode: string; siteName: string; hoSite: string | null }
+export interface TransferBook { id: number; code: string; name: string; siteCode: string; siteName: string; hoSite: string | null; managers: string[] }
 
 export const PENDING = 'Pending';
 const STATUSES = ['Pending', 'Accepted', 'Rejected', 'Cancelled'] as const;
@@ -199,7 +200,11 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
                   <td className="max-w-[240px] truncate px-3 py-2 text-[#8899aa]" title={t.rejectReason ? `Rejected: ${t.rejectReason}` : t.note ?? ''}>
                     {t.rejectReason ? <span className="text-[#ff8a65]">Rejected: {t.rejectReason}</span> : t.note || ''}
                   </td>
-                  <td className="whitespace-nowrap px-3 py-2 text-[#8899aa]">{t.decidedAt ? <>{t.decidedBy}<div className="text-[10px] text-[#5a6878]">{when(t.decidedAt)}</div></> : '—'}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-[#8899aa]">{t.decidedAt ? <>{t.decidedBy}<div className="text-[10px] text-[#5a6878]">{when(t.decidedAt)}</div></> : t.status === PENDING && t.waitingFor ? (
+                    t.waitingFor.length
+                      ? <span className="text-[10px]" title={t.waitingFor.join(', ')}>Waiting for {t.siteCode} Site Manager<div className="max-w-[220px] truncate text-[#5a6878]">{t.waitingFor.join(', ')}</div></span>
+                      : <span className="text-[10px] text-[#ff8a65]">Nobody at {t.siteCode} can accept — cancel it</span>
+                  ) : '—'}</td>
                   <td className="whitespace-nowrap px-3 py-2 font-mono text-[10px] text-[#8899aa]">{t.hoVoucherNo ? <>{t.hoVoucherNo}<div>{t.siteVoucherNo}</div></> : '—'}</td>
                   <td className="px-3 py-2">{canAllocate && t.status === PENDING && (
                     <button onClick={() => cancel(t)} title="Cancel this allocation" className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#5a6878] hover:bg-[#ff3d3d]/10 hover:text-[#ff3d3d]"><Ban size={12} /> Cancel</button>
@@ -223,7 +228,7 @@ export function HoFundAllocations({ transfers, books, canAllocate, range, period
               <div className="col-span-2"><label className={lbl}>Site cash book *</label>
                 <select value={form.bookId} onChange={e => setForm({ ...form, bookId: e.target.value })} className={`${inp} ${fieldBorderError(err('bookId'))}`}>
                   <option value="">Select site</option>
-                  {books.map(b => <option key={b.id} value={String(b.id)}>{b.siteCode} — {b.name}{b.hoSite && b.hoSite !== b.siteCode ? ` (HO site ${b.hoSite})` : ''}</option>)}
+                  {books.map(b => <option key={b.id} value={String(b.id)} disabled={!b.managers.length}>{b.siteCode} — {b.name}{b.hoSite && b.hoSite !== b.siteCode ? ` (HO site ${b.hoSite})` : ''}{b.managers.length ? '' : ' · no Site Manager to accept'}</option>)}
                 </select><FieldError message={err('bookId')} />
                 {books.length === 0 && <p className="mt-1 text-[10px] text-[#5a6878]">No site cash books yet — a site gets one with its first entry or from the site users script.</p>}
               </div>
@@ -284,12 +289,12 @@ export function SitePendingAllocations({ pending, canDecide, onDone }: {
               <div className="text-[#e2e8f0]">Head Office has allocated <span className="font-mono font-bold text-[#f5a623]">{inr(t.amount)}</span> to {t.siteCode} Site Petty Cash. Do you want to Accept or Reject this amount?</div>
               <div className="mt-0.5 text-[10px] text-[#5a6878]">{t.transferNo} · {day(t.date)}{t.createdBy ? ` · by ${t.createdBy}` : ''}{t.note ? ` · ${t.note}` : ''}</div>
             </div>
-            {canDecide(t.siteCode) ? (
+            {canDecide(t.siteCode) && (t.createdBy || '').toLowerCase() !== getCurrentUserEmail().toLowerCase() ? (
               <div className="flex gap-2">
                 <button disabled={busyId === t.id} onClick={() => decide(t, 'accept')} className="vc-btn-primary flex items-center gap-1.5 disabled:opacity-50">{busyId === t.id ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />} Accept</button>
                 <button disabled={busyId === t.id} onClick={() => { setReason(''); setRejecting(t); }} className="vc-btn-danger flex items-center gap-1.5 disabled:opacity-50"><X size={13} /> Reject</button>
               </div>
-            ) : <span className="text-[10px] text-[#5a6878]">Waiting for the site&apos;s Site Manager</span>}
+            ) : <span className="text-[10px] text-[#5a6878]">{canDecide(t.siteCode) ? 'You made this allocation — the site\'s Site Manager accepts it' : 'Waiting for the site\'s Site Manager'}</span>}
           </div>
         ))}
       </div>
