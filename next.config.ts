@@ -1,14 +1,14 @@
 import type { NextConfig } from "next";
-import path from "path";
 
 const nextConfig: NextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
   reactStrictMode: false,
-  // Set the correct workspace root for Turbopack
+  // Pin the project root. Without this, Turbopack can resolve CSS imports from
+  // the parent folder ("Can't resolve 'tailwindcss'") and the dev server dies.
   turbopack: {
-    root: path.resolve(__dirname),
+    root: process.cwd(),
   },
   // Performance optimizations
   compress: true,
