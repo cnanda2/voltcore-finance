@@ -51,7 +51,7 @@ async function seedOne(prisma: PrismaClient, label: string) {
   const invoices = [
     {
       invoiceNo: 'SI-2025-001', invoiceDate: new Date('2025-01-10'), dueDate: new Date('2025-02-10'),
-      customerId: ril.id, customerName: ril.name, customerGstin: ril.gstin,
+      customerId: ril.id, customerName: ril.name,
       customerAddress: ril.address, customerState: ril.state, customerStateCode: '27',
       billingAddress: ril.address, shippingAddress: ril.address,
       placeOfSupply: 'Maharashtra', poNo: 'RI-PO-AMC-Q1', poDate: new Date('2025-01-01'),
@@ -64,7 +64,7 @@ async function seedOne(prisma: PrismaClient, label: string) {
     },
     {
       invoiceNo: 'SI-2025-002', invoiceDate: new Date('2025-01-15'), dueDate: new Date('2025-03-15'),
-      customerId: tatasteel.id, customerName: tatasteel.name, customerGstin: tatasteel.gstin,
+      customerId: tatasteel.id, customerName: tatasteel.name,
       customerAddress: tatasteel.address, customerState: tatasteel.state, customerStateCode: '20',
       billingAddress: tatasteel.address, shippingAddress: tatasteel.address,
       placeOfSupply: 'Jharkhand', poNo: 'TS-PO-SHD-BF3', poDate: new Date('2025-01-05'),
@@ -77,7 +77,7 @@ async function seedOne(prisma: PrismaClient, label: string) {
     },
     {
       invoiceNo: 'SI-2025-003', invoiceDate: new Date('2025-01-05'), dueDate: new Date('2025-02-28'),
-      customerId: ntpc.id, customerName: ntpc.name, customerGstin: ntpc.gstin,
+      customerId: ntpc.id, customerName: ntpc.name,
       customerAddress: ntpc.address, customerState: ntpc.state, customerStateCode: '07',
       billingAddress: ntpc.address, shippingAddress: ntpc.address,
       placeOfSupply: 'Delhi', poNo: 'NTPC-PO-OM-JAN', poDate: new Date('2024-12-15'),

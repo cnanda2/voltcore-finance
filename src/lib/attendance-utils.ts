@@ -15,6 +15,7 @@ export interface ShiftTiming {
   endTime: string;
   graceMinutes: number;
   crossesMidnight: boolean;
+  breakMinutes?: number;
 }
 
 export interface AttendanceRecord {

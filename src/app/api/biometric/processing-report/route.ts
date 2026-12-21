@@ -1,5 +1,5 @@
 import { getDbForRequest } from '@/lib/db'
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,7 +31,7 @@ export async function GET(request: NextRequest) {
       } else {
         groupedByEmpAndDate.set(key, {
           empCode: log.empCode,
-          name: log.name,
+          name: log.name ?? 'Unknown',
           date,
           punches: 1,
         })
@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     const attendanceRecords = await db.attendanceLog.findMany({
       where: { source: 'biometric' },
       include: {
-        employee: {
+        Employee: {
           select: {
             employeeCode: true,
             firstName: true,
@@ -56,7 +56,7 @@ export async function GET(request: NextRequest) {
     const attendanceMap = new Map<string, any>()
     attendanceRecords.forEach(record => {
       const date = new Date(record.logDate).toISOString().split('T')[0]
-      const key = `${record.employee.employeeCode}|${date}`
+      const key = `${record.Employee.employeeCode}|${date}`
       attendanceMap.set(key, record)
     })
 
@@ -77,7 +77,7 @@ export async function GET(request: NextRequest) {
       } else {
         uniqueEmployees.set(log.empCode, {
           empCode: log.empCode,
-          name: log.name,
+          name: log.name ?? 'Unknown',
           totalPunches: 1,
           attendanceDays: 0,
         })
@@ -86,7 +86,7 @@ export async function GET(request: NextRequest) {
 
     // Count attendance days per employee
     attendanceRecords.forEach(record => {
-      const empCode = record.employee.employeeCode
+      const empCode = record.Employee.employeeCode
       if (uniqueEmployees.has(empCode)) {
         uniqueEmployees.get(empCode)!.attendanceDays++
       }

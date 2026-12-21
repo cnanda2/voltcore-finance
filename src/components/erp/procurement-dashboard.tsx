@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-type ModuleTarget = Parameters<ReturnType<typeof useERPStore>['setActiveModule']>[0]
+type ModuleTarget = Parameters<ReturnType<typeof useERPStore.getState>['setActiveModule']>[0]
 
 interface KpiDef {
   key: string

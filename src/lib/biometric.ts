@@ -762,7 +762,7 @@ export async function syncAllSites(dbClient?: DbClient, tenantId?: string): Prom
     throw new Error('No biometric sites configured for this tenant. Please add site credentials in the Superadmin panel.')
   }
 
-  const results = []
+  const results: { site: string; result: { fetched: number; processed: number } }[] = []
   for (const site of sites) {
     try {
       const service = new BiometricService(site.config, db)

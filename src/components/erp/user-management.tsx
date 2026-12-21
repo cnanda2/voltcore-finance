@@ -57,7 +57,7 @@ function ModuleBadge({ modules }: { modules: string }) {
 export default function UserManagement() {
   const [users, setUsers] = useState<TenantUser[]>([]);
   const [roles, setRoles] = useState<OrgRole[]>([]);
-  const [employees, setEmployees] = useState<{ id: number; employeeCode: string; name: string; department: string; designation: string }[]>([]);
+  const [employees, setEmployees] = useState<{ id: number; employeeCode: string; name: string; email: string | null; phone: string; department: string; designation: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -87,7 +87,7 @@ export default function UserManagement() {
     const q = empSearch.toLowerCase();
     return e.name.toLowerCase().includes(q) ||
       e.employeeCode.toLowerCase().includes(q) ||
-      e.email.toLowerCase().includes(q);
+      (e.email ?? '').toLowerCase().includes(q);
   });
 
   // Employee code / department per linked employee, so a user can be found by
@@ -117,7 +117,7 @@ export default function UserManagement() {
   const selectedEmployee = form.employeeId ? employees.find(e => String(e.id) === form.employeeId) : null;
 
   const selectEmployee = (emp: typeof employees[0]) => {
-    setForm(f => ({ ...f, employeeId: String(emp.id), name: emp.name, email: emp.email, phone: emp.phone }));
+    setForm(f => ({ ...f, employeeId: String(emp.id), name: emp.name, email: emp.email ?? '', phone: emp.phone }));
     setEmpSearch(emp.name);
     setShowEmpDropdown(false);
   };
@@ -241,7 +241,7 @@ export default function UserManagement() {
   };
 
   const openEdit = (u: TenantUser) => {
-    setForm({ name: u.name, email: u.email, password: '', phone: u.phone, orgRoleId: u.orgRoleId || '', employeeId: u.employeeId ? String(u.employeeId) : '' });
+    setForm({ name: u.name, email: u.email, password: '', phone: u.phone, orgRoleId: u.orgRoleId || '', employeeId: u.employeeId ? String(u.employeeId) : '', requireOnboarding: false });
     const linkedEmp = employees.find(e => e.id === u.employeeId);
     setEmpSearch(linkedEmp?.name || u.name);
     setEditId(u.id);
@@ -272,7 +272,7 @@ export default function UserManagement() {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={fetchData} className="p-1.5 text-[#5a6878] hover:text-[#e2e8f0] transition-colors">
+          <button onClick={() => fetchData()} className="p-1.5 text-[#5a6878] hover:text-[#e2e8f0] transition-colors">
             <RefreshCw size={14} />
           </button>
           <button onClick={() => { setShowBulk(true); fetchUnlinked(); }}

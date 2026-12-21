@@ -88,6 +88,7 @@ export class BiometricService {
           status: 'present',
           source: 'biometric',
           biometricDeviceId: punchData.device_id,
+          updatedAt: new Date(),
         }
       });
     } else if (!log.punchOut) {
@@ -105,7 +106,7 @@ export class BiometricService {
   }
 
   static async bulkProcess(punches: any[]) {
-    const results = [];
+    const results: Array<Record<string, unknown>> = [];
     for (const punch of punches) {
       try {
         const log = await this.processPunch(punch);

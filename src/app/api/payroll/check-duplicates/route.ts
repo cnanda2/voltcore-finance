@@ -152,8 +152,8 @@ export async function POST(request: NextRequest) {
               grossEarning: Number(existingItem.grossEarning),
               advance: Number(existingItem.otherDeductions),
               arrears: 0, // Not stored separately in current schema
-              createdAt: existingItem.createdAt.toISOString(),
-              updatedAt: existingItem.updatedAt.toISOString(),
+              createdAt: existingItem.PayrollRun.createdAt.toISOString(),
+              updatedAt: existingItem.PayrollRun.updatedAt.toISOString(),
             },
             newData: {
               netPay: newNetPay,

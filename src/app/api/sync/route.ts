@@ -35,6 +35,7 @@ interface SyncLogEntry {
 
 interface ExternalRecord {
   id: string
+  _id?: string
   data: Record<string, unknown>
   updatedAt?: string
   hash?: string
@@ -72,8 +73,10 @@ async function fetchWithRetry(
   const MAX_ATTEMPTS = 3
   const DELAYS = [1000, 2000, 4000]
 
+  const { _attempt, ...init } = options
+
   try {
-    const res = await fetch(url, { ...options, _attempt: attempt })
+    const res = await fetch(url, init)
     if (!res.ok && attempt < MAX_ATTEMPTS) {
       await delay(DELAYS[attempt - 1])
       return fetchWithRetry(url, { ...options, _attempt: attempt })
@@ -138,7 +141,7 @@ async function syncFromExternalERP(
     const res = await fetchWithRetry(url, { method: 'GET', headers })
 
     if (!res.ok) {
-      const errorText = await res.text().catch(() => res.statusText())
+      const errorText = await res.text().catch(() => res.statusText)
       logs.push({
         module,
         action: 'SYNC',
@@ -259,14 +262,12 @@ async function upsertLocalRecord(
   // Delegate to module-specific upsert
   switch (module) {
     case 'employees': return upsertEmployee(externalId, data)
-    case 'inventory': return upsertInventoryItem(externalId, data)
     case 'sales': return upsertSalesOrder(externalId, data)
-    case 'projects': return upsertProject(externalId, data)
     case 'finance': return upsertFinanceRecord(externalId, data)
     case 'equipment': return upsertEquipment(externalId, data)
     case 'attendance': return upsertAttendance(externalId, data)
-    case 'payroll': return upsertPayroll(externalId, data)
-    default: throw new Error(`Unknown module: ${module}`)
+    // inventory, projects and payroll have no matching table to sync into
+    default: throw new Error(`Sync is not supported for module: ${module}`)
   }
 }
 
@@ -285,20 +286,6 @@ async function upsertEmployee(externalId: string, data: Record<string, unknown>)
   }
 }
 
-async function upsertInventoryItem(externalId: string, data: Record<string, unknown>): Promise<{ created: boolean }> {
-  try {
-    await db.inventoryItem.create({ data: { ...data } as Parameters<typeof db.inventoryItem.create>[0]['data'] })
-    return { created: true }
-  } catch {
-    const itemCode = (data.itemCode ?? externalId) as string
-    await db.inventoryItem.updateMany({
-      where: { itemCode } as Record<string, unknown>,
-      data: data as Parameters<typeof db.inventoryItem.updateMany>[0]['data'],
-    })
-    return { created: false }
-  }
-}
-
 async function upsertSalesOrder(externalId: string, data: Record<string, unknown>): Promise<{ created: boolean }> {
   try {
     await db.salesOrder.create({ data: { ...data } as Parameters<typeof db.salesOrder.create>[0]['data'] })
@@ -308,20 +295,6 @@ async function upsertSalesOrder(externalId: string, data: Record<string, unknown
     await db.salesOrder.updateMany({
       where: { soNo } as Record<string, unknown>,
       data: data as Parameters<typeof db.salesOrder.updateMany>[0]['data'],
-    })
-    return { created: false }
-  }
-}
-
-async function upsertProject(externalId: string, data: Record<string, unknown>): Promise<{ created: boolean }> {
-  try {
-    await db.project.create({ data: { ...data } as Parameters<typeof db.project.create>[0]['data'] })
-    return { created: true }
-  } catch {
-    const code = (data.code ?? externalId) as string
-    await db.project.updateMany({
-      where: { code } as Record<string, unknown>,
-      data: data as Parameters<typeof db.project.updateMany>[0]['data'],
     })
     return { created: false }
   }
@@ -359,15 +332,6 @@ async function upsertEquipment(externalId: string, data: Record<string, unknown>
 async function upsertAttendance(externalId: string, data: Record<string, unknown>): Promise<{ created: boolean }> {
   try {
     await db.attendanceLog.create({ data: { ...data } as Parameters<typeof db.attendanceLog.create>[0]['data'] })
-    return { created: true }
-  } catch {
-    return { created: false }
-  }
-}
-
-async function upsertPayroll(externalId: string, data: Record<string, unknown>): Promise<{ created: boolean }> {
-  try {
-    await db.payroll.create({ data: { ...data } as Parameters<typeof db.payroll.create>[0]['data'] })
     return { created: true }
   } catch {
     return { created: false }
@@ -476,12 +440,12 @@ export async function POST(request: NextRequest) {
         // Mark as resolved, keep local data — nothing to do
       } else if (resolution === 'keep_remote' && mergedData) {
         // Overwrite local with remote data
-        const recordId = log.recordId
+        const recordId = log.recordId ?? ''
         const mod = log.module as SyncModule
         await upsertLocalRecord(mod, recordId, mergedData)
       } else if (resolution === 'merge' && mergedData) {
         // Apply merged data
-        const recordId = log.recordId
+        const recordId = log.recordId ?? ''
         const mod = log.module as SyncModule
         await upsertLocalRecord(mod, recordId, mergedData)
       }

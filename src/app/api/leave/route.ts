@@ -321,10 +321,10 @@ export async function POST(request: NextRequest) {
     if (policy.applicableAfterMonths && policy.applicableAfterMonths > 0) {
       const fullEmployee = await db.employee.findUnique({
         where: { id: parseInt(employeeId) },
-        select: { joiningDate: true, gender: true },
+        select: { dateOfJoining: true, gender: true },
       })
-      if (fullEmployee?.joiningDate) {
-        const joining = new Date(fullEmployee.joiningDate)
+      if (fullEmployee?.dateOfJoining) {
+        const joining = new Date(fullEmployee.dateOfJoining)
         const monthsWorked =
           (today.getFullYear() - joining.getFullYear()) * 12 +
           (today.getMonth() - joining.getMonth())
@@ -727,7 +727,7 @@ export async function PATCH(request: NextRequest) {
       await db.notification.create({
         data: {
           userId: 0,
-          userEmail: existing.Employee.email,
+          userEmail: existing.Employee.email ?? '',
           title: 'Leave Rejected',
           message: `Your ${existing.leaveType} leave (${fromStr} – ${toStr}) was rejected${positionText}.${remark ? ` Reason: ${remark}` : ''}`,
           type: 'error',
@@ -784,7 +784,7 @@ export async function PATCH(request: NextRequest) {
       await db.notification.create({
         data: {
           userId: 0,
-          userEmail: existing.Employee.email,
+          userEmail: existing.Employee.email ?? '',
           title: 'Leave Approved ✓',
           message: `Your ${existing.leaveType} leave (${fromStr} – ${toStr}) has been fully approved.`,
           type: 'success',
@@ -833,7 +833,7 @@ export async function PATCH(request: NextRequest) {
     await db.notification.create({
       data: {
         userId: 0,
-        userEmail: existing.Employee.email,
+        userEmail: existing.Employee.email ?? '',
         title: `Leave — Step ${currentStep} Approved`,
         message: `Your ${existing.leaveType} leave (${fromStr} – ${toStr}) passed step ${currentStep} of ${totalSteps}. Awaiting step ${nextStep} approval.`,
         type: 'info',

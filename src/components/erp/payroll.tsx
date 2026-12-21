@@ -75,7 +75,7 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function StatCard({ icon: Icon, label, value, color, subtitle }: {
-  icon: React.ElementType; label: string; value: string; icon: React.ElementType; color: string; subtitle?: string;
+  icon: React.ElementType; label: string; value: string; color: string; subtitle?: string;
 }) {
   return (
     <div className="vc-stat-card relative overflow-hidden">

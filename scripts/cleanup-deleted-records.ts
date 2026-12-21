@@ -123,60 +123,6 @@ async function cleanupDeletedRecords() {
     console.error(`✗ Error deleting Holidays: ${errorMsg}`);
   }
 
-  // Cleanup Departments
-  try {
-    if (DRY_RUN) {
-      const count = await db.department.count({
-        where: {
-          isDeleted: true,
-          updatedAt: { lt: cutoffDate }
-        }
-      });
-      results.push({ model: 'Department', count });
-      console.log(`[DRY RUN] Would delete ${count} Departments`);
-    } else {
-      const result = await db.department.deleteMany({
-        where: {
-          isDeleted: true,
-          updatedAt: { lt: cutoffDate }
-        }
-      });
-      results.push({ model: 'Department', count: result.count });
-      console.log(`✓ Deleted ${result.count} Departments`);
-    }
-  } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-    results.push({ model: 'Department', count: 0, error: errorMsg });
-    console.error(`✗ Error deleting Departments: ${errorMsg}`);
-  }
-
-  // Cleanup Designations
-  try {
-    if (DRY_RUN) {
-      const count = await db.designation.count({
-        where: {
-          isDeleted: true,
-          updatedAt: { lt: cutoffDate }
-        }
-      });
-      results.push({ model: 'Designation', count });
-      console.log(`[DRY RUN] Would delete ${count} Designations`);
-    } else {
-      const result = await db.designation.deleteMany({
-        where: {
-          isDeleted: true,
-          updatedAt: { lt: cutoffDate }
-        }
-      });
-      results.push({ model: 'Designation', count: result.count });
-      console.log(`✓ Deleted ${result.count} Designations`);
-    }
-  } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : 'Unknown error';
-    results.push({ model: 'Designation', count: 0, error: errorMsg });
-    console.error(`✗ Error deleting Designations: ${errorMsg}`);
-  }
-
   // Summary
   console.log('\n' + '='.repeat(60));
   console.log('Cleanup Summary');

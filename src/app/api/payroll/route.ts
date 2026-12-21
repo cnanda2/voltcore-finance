@@ -86,6 +86,7 @@ export async function POST(request: NextRequest) {
         month: parseInt(month),
         year: parseInt(year),
         status: status || 'draft',
+        updatedAt: new Date(),
       },
     })
 

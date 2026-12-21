@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
     // Read uploaded Excel
     const buffer = Buffer.from(await file.arrayBuffer());
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(buffer);
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
     const worksheet = workbook.getWorksheet('NON-COMPLIANCE SALARY SHEET') ||
                       workbook.getWorksheet('COMBINED SALARY SHEET') ||
                       workbook.worksheets.find(ws => ws.name.toLowerCase().includes('salary')) ||
@@ -351,7 +351,7 @@ export async function POST(request: NextRequest) {
       headers['X-Calculation-Error-Details'] = JSON.stringify(errors.slice(0, 20));
     }
 
-    return new NextResponse(zipBuffer, { headers });
+    return new NextResponse(new Uint8Array(zipBuffer), { headers });
   } catch (error) {
     console.error('Error calculating payroll:', error);
     const message = error instanceof Error ? error.message : 'Unknown error';

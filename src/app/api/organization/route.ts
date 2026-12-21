@@ -8,8 +8,8 @@ export async function GET(request: NextRequest) {
   const db = getDbForRequest(request)
   try {
     const [departments, designations] = await Promise.all([
-      db.department.findMany({ orderBy: { createdAt: 'desc' } }),
-      db.designation.findMany({ orderBy: { createdAt: 'desc' } }),
+      db.department.findMany({ orderBy: { name: 'asc' } }),
+      db.designation.findMany({ orderBy: { name: 'asc' } }),
     ])
 
     return NextResponse.json({

@@ -76,6 +76,7 @@ export default function MyRequests() {
     const errors = validateFields(specs);
     setFieldErrors(errors);
     if (!isValid(errors)) return;
+    if (!employeeId) { toast.error('No employee record is linked to your account'); return; }
     setSubmitting(true);
     try {
       const res = await fetch('/api/employee-requests', {

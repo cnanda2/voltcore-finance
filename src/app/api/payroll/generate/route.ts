@@ -125,6 +125,7 @@ export async function POST(request: NextRequest) {
         totalEmployees: employees.length,
         totalGross: 0,
         totalNet: 0,
+        updatedAt: new Date(),
       },
     });
 

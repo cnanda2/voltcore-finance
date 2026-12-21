@@ -260,7 +260,7 @@ export default function Training() {
     if (!certForm.empId) errors.empId = 'Employee is required'
     if (!uploadedFile) errors.file = 'Certificate file is required'
     setCertFieldErrors(errors)
-    if (Object.keys(errors).length > 0) return
+    if (Object.keys(errors).length > 0 || !uploadedFile) return
     const emp = employees.find(e => e.id === certForm.empId)
     if (!emp) { toast.error('Employee not found'); return }
 

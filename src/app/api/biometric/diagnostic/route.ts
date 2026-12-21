@@ -1,5 +1,5 @@
 import { getDbForRequest } from '@/lib/db'
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,7 +41,7 @@ export async function GET(request: NextRequest) {
       take: 5,
       orderBy: { createdAt: 'desc' },
       include: {
-        employee: {
+        Employee: {
           select: {
             employeeCode: true,
             firstName: true,

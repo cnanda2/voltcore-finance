@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
 
     // Also check for email conflicts
     const existingEmails = await superadminDb.tenantUser.findMany({
-      where: { tenantId, email: { in: employees.map(e => e.email) } },
+      where: { tenantId, email: { in: employees.map(e => e.email).filter((e): e is string => !!e) } },
       select: { email: true },
     })
     const usedEmails = new Set(existingEmails.map(u => u.email))
@@ -74,6 +74,11 @@ export async function POST(request: NextRequest) {
       if (linkedIds.has(emp.id)) {
         skipped++
         errors.push(`${emp.employeeCode}: already has an account`)
+        continue
+      }
+      if (!emp.email) {
+        skipped++
+        errors.push(`${emp.employeeCode}: no email on employee record`)
         continue
       }
       if (usedEmails.has(emp.email)) {

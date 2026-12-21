@@ -22,6 +22,7 @@ interface Tenant {
 }
 
 interface TenantUser {
+  createdBySuperadmin: boolean;
   id: string; tenantId: string; name: string; email: string;
   phone: string; allowedModules: string; isActive: boolean;
   lastActiveAt?: string; createdAt: string;

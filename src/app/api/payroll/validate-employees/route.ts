@@ -138,7 +138,7 @@ export async function POST(request: NextRequest) {
 
       let identifier = '';
       let nameInSheet = '';
-      let employee = null;
+      let employee: (typeof allEmployees)[number] | undefined;
 
       if (formatType === 'compliance') {
         // Compliance format (26-col): col 0 = Sl. No., col 1 = EMPLOYEE ID, col 2 = Name of workman

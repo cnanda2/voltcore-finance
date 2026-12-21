@@ -647,7 +647,7 @@ export default function Dashboard() {
                   {attendancePct}%
                 </span>
               </div>
-              <ProgressBar pct={parseFloat(attendancePct)} color="#00e676" height={8} />
+              <ProgressBar pct={parseFloat(String(attendancePct))} color="#00e676" height={8} />
             </div>
           </div>
         </div>

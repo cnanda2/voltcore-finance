@@ -26,7 +26,7 @@ export async function POST(request: NextRequest) {
       const results = await syncAllSites(db, tenantId)
 
       const sites = await loadBiometricSitesFromDb(db, tenantId)
-      const processingResults = []
+      const processingResults: Array<{ site: string; result: unknown }> = []
       const allSkipped: Array<{ empCode: string; name: string; date: string; reason: string }> = []
       for (const site of sites) {
         const biometricService = await createBiometricServiceFromDb(site.id, db, tenantId)

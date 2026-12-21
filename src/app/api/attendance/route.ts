@@ -226,7 +226,7 @@ export async function POST(request: NextRequest) {
     let calculatedStatus = status || 'present'
     let lateMinutes = 0
     let fineAmount = 0
-    let ruleResult = null
+    let ruleResult: Awaited<ReturnType<typeof classifyAttendance>> | null = null
     
     if (punchIn) {
       const classification = await classifyAttendance(
@@ -270,7 +270,7 @@ export async function POST(request: NextRequest) {
       data: record,
       ruleApplied: ruleResult ? {
         status: ruleResult.status,
-        isLate: ruleResult.isLate,
+        isLate: ruleResult.lateMinutes > 0,
         lateMinutes: ruleResult.lateMinutes,
         fineAmount: ruleResult.fineAmount,
         appliedRule: ruleResult.appliedRule,

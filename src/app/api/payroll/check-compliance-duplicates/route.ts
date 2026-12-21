@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
         const nameOfWorkman = String(row[2] || '').trim();
         if (!employeeIdCol && !nameOfWorkman) continue;
 
-        let employee = null;
+        let employee: { id: number; employeeCode: string; firstName: string; middleName: string | null; lastName: string } | null = null;
         if (employeeIdCol) {
           employee = await db.employee.findFirst({
             where: { employeeCode: employeeIdCol },
@@ -103,8 +103,8 @@ export async function POST(request: NextRequest) {
               payrollItemId: existingItem.id,
               netPay: Number(existingItem.netPay),
               grossEarning: Number(existingItem.grossEarning),
-              createdAt: existingItem.createdAt.toISOString(),
-              updatedAt: existingItem.updatedAt.toISOString(),
+              createdAt: existingItem.PayrollRun.createdAt.toISOString(),
+              updatedAt: existingItem.PayrollRun.updatedAt.toISOString(),
             },
             newData: { netPay: newNetPay, grossEarning: newGross },
           });

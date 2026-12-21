@@ -519,7 +519,7 @@ export async function PATCH(request: NextRequest) {
       await db.notification.create({
         data: {
           userId: existing.employeeId,
-          userEmail: existing.Employee.email,
+          userEmail: existing.Employee.email ?? '',
           title: 'Request Rejected',
           message: `Your request "${existing.subject}" was rejected${positionText}.${rejectionNote ? ` Reason: ${rejectionNote}` : ''}`,
           type: 'error',
@@ -605,7 +605,7 @@ export async function PATCH(request: NextRequest) {
       await db.notification.create({
         data: {
           userId: existing.employeeId,
-          userEmail: existing.Employee.email,
+          userEmail: existing.Employee.email ?? '',
           title: 'Request Approved ✓',
           message: approvalMessage,
           type: 'success',
@@ -649,7 +649,7 @@ export async function PATCH(request: NextRequest) {
     await db.notification.create({
       data: {
         userId: existing.employeeId,
-        userEmail: existing.Employee.email,
+        userEmail: existing.Employee.email ?? '',
         title: `Request — Step ${currentStep} Approved`,
         message: `Your request "${existing.subject}" passed step ${currentStep} of ${totalSteps}. Awaiting step ${nextStep} approval.`,
         type: 'info',

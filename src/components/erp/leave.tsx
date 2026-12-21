@@ -42,6 +42,7 @@ interface LeaveRequest {
   createdAt: string;
   updatedAt: string;
   employee: Employee;
+  canApprove?: boolean;
 }
 
 interface LeaveFormData {
@@ -744,7 +745,7 @@ export default function LeaveModule() {
       if (json.success) {
         // Show success message with holiday and off days info if present
         if (json.holidayInfo) {
-          const parts = [];
+          const parts: string[] = [];
           
           if (json.holidayInfo.count > 0) {
             const holidayNames = json.holidayInfo.holidays.map((h: any) => h.name).join(', ');
