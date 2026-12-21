@@ -2,6 +2,7 @@
 // Run through scripts/setup-demo-db.mjs.
 import { PrismaClient } from '@prisma/client'
 import { postJournalEntry } from '../src/lib/gl-posting'
+import { HO_BOOK_CODE } from '../src/lib/cash-book'
 
 const db: any = new PrismaClient()
 
@@ -52,7 +53,8 @@ async function main() {
   for (const [scope, names] of [['HO', HO_HEADS], ['SITE', SITE_HEADS]] as const) {
     for (const [i, n] of names.entries()) heads[scope].push((await db.finCashHead.create({ data: { scope, name: n, isReceipt: i === 0, sortOrder: i } })).id)
   }
-  const books = [await db.finCashBook.create({ data: { code: 'HO', name: 'Head Office Cash', kind: 'HO' } })]
+  // Same code the app uses (hoBook()), or the first HO entry it posts creates a second HO book.
+  const books = [await db.finCashBook.create({ data: { code: HO_BOOK_CODE, name: 'HO Petty Cash', kind: 'HO' } })]
   for (const s of sites) books.push(await db.finCashBook.create({ data: { code: s.siteCode, name: `${s.name} Cash`, kind: 'SITE', siteId: s.id } }))
   let voucher = 0
   for (const book of books) {

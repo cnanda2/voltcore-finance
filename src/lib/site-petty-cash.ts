@@ -18,6 +18,9 @@ export const EXPENSE_HEADS = [
   'Room Rent', 'Medical Expenses', 'Repair & Maintenance', 'Miscellaneous', 'Puja Expenses',
   'Stationery Expenses', 'Site Purchase', 'Mobile/TV Recharge', 'Guest House & Maintenance',
   'Electricity Bill', 'Diesel',
+  // Heads from the client's expense-report letter (item 6). Appended so the
+  // voucher codes of the heads above stay the same.
+  'Folding Expenses', 'Vehicle Expenses', 'Labour Expenses', 'Material Expenses', 'Other Expenses',
 ] as const
 
 export const PAYMENT_MODES = ['Cash', 'UPI', 'RTGS', 'NEFT', 'Cheque'] as const

@@ -2428,3 +2428,29 @@ Still open:
 - ESLint: 219 errors (mostly components declared inside components in onboarding-approvals.tsx and onboarding-form.tsx, counted twice via .claude/worktrees).
 - Import of the real petty cash (copy-cash-books.mjs import ... --apply) when wanted.
 - Not committed (git is not on PATH in this shell).
+---
+Task ID: 52
+Agent: Main Agent
+Task: Petty cash letter — verify each of the 8 items and finish what was left open (2026-12-21)
+
+Work Log:
+- Checked all 8 items from the client's letter (PETTY CASH CHANGES REPORT.pdf) against the code and the running app:
+  1 month/date filters, 2 voucher no. on entry, 4 newest-first, 8 allocate/notify/accept-reject/auto-receipt/HO tracking/Excel+PDF — already built (19 Dec, Tasks 49-50) and confirmed working.
+  5 new HO petty cash format — still waiting on the client's file.
+  3 HO transfer reaching GAP/BALCO and 7 (TSPL/GAP/LIPL/WORKSHOP site accounts) — code was built 19 Dec but never activated: no GAP/TSPL/LIPL/WORKSHOP cash books or logins existed in either local database.
+  6 expense report heads — report/filters built, but 5 heads the letter lists were missing: Folding, Vehicle, Labour, Material, Other Expenses.
+- Activated items 3 and 7 in erp_mockdemo: ran scripts/seed-site-cash-users.ts --apply (tenant voltcore already pointed at erp_mockdemo, so DATABASE_URL was set to that DB for the one command). Created sites TSPL and LIPL; cash books TSPL, GAP ("Aditya Aluminium, Lapanga (GAP)"), LIPL, WORKSHOP with their HO tags; Site Incharge logins alka.nayak@, rajesh.ranjan@, preetam.das@, suraj.kumar@voltcore.in as SITE_MGR at their own site. New random passwords saved to .env as SITE_CASH_<SITE>_EMAIL/PASSWORD. SITE-004/BALCO tag was skipped (already created in an earlier session).
+- Item 6: added Folding, Vehicle, Labour, Material, Other Expenses to EXPENSE_HEADS (src/lib/site-petty-cash.ts), appended after the existing heads so voucher codes 02-18 keep their numbers; new ones are 19-23. headId() creates the head row on first use; the Excel import matcher and form validation read the same list, so no other change was needed.
+- Found and fixed a duplicate HO book in erp_mockdemo: scripts/seed-demo-data.ts had created the demo HO book as code "HO", while the app's hoBook() always uses HO_BOOK_CODE ("HO-BOOK"); the first accepted allocation this session created a second, empty-looking HO book. Fixed the script to use HO_BOOK_CODE, and merged erp_mockdemo's two HO books into one (moved entries, renamed), in a transaction, after a pg_dump backup.
+- Backup: backups/erp_mockdemo-2026-12-21_1223-before-site-accounts.dump, taken before seed-site-cash-users --apply and the HO book merge.
+
+Verification:
+- tsc --noEmit: 0 errors.
+- 19 checks through the running app (fresh logins for admin, GAP and TSPL): GAP book is managed by Rajesh Ranjan; HO allocates Rs 10,000 to GAP, nothing posts while pending, GAP gets the "Head Office has allocated" notification; TSPL cannot see or accept the GAP allocation (403); GAP accepts -> a Rs 10,000 Amount Received receipt posts automatically at GAP and a matching SITE FUND debit at HO, GAP balance up by exactly Rs 10,000; a second allocation is rejected (empty reason refused with 400, a reason given is accepted, nothing posts, HO sees Rejected with the reason); a GAP site entry under the new "Vehicle Expenses" head saves and lists correctly; all HO entries now sit in one HO book (44 after the test entries).
+
+Still open:
+- Item 5 (new HO petty cash format): waiting on the client's file.
+- The client's real TSPL/LIPL full names and the four login emails (placeholders in use: firstname.lastname@voltcore.in); re-run seed-site-cash-users.ts once confirmed (it reuses the same passwords).
+- Whether the client wants Folding/Vehicle/Labour/Material/Other on the server too, and the opening balance per site, remain open from the 19 Dec log.
+- Server rollout unchanged from the 19 Dec note: pull, prisma db push, then seed-site-cash-users.ts once the client's details are in.
+- Test allocations and one test "Vehicle Expenses" entry (Rs 750) were left in erp_mockdemo as sample data, each noted as a test in its remarks.
