@@ -2401,3 +2401,30 @@ Follow-up (2026-12-19), "Fund Allocations showing pending":
 - Verified on throwaway copies (dropped): 12 new checks pass; the 37 + 20 earlier checks still pass.
 
 ---
+
+---
+Task ID: 51
+Agent: Main Agent
+Task: Fix type errors, run the app, petty cash showing no data, mock data for every screen (2026-12-21)
+
+Work Log:
+- Type-check: 141 errors to 0 (examples/ excluded in tsconfig.json). Real runtime bugs among them: wrong Prisma field names in leave eligibility (joiningDate -> dateOfJoining), biometric diagnostic/processing reports (employee -> Employee), organisation list (ordered by a missing createdAt), payroll run create (missing updatedAt), payroll duplicate checks (createdAt/updatedAt read from PayrollItem instead of PayrollRun); missing NextRequest imports in 4 biometric routes; null emails passed to notifications and bulk user creation.
+- Legacy /api/invoices and /api/purchases POST now return 501 with a pointer to the Finance and Procurement modules (their fields no longer exist on the models). /api/sync no longer offers inventory, projects and payroll, which have no table to sync into. Department/Designation steps removed from cleanup-deleted-records.ts (no isDeleted column).
+- next.config.ts: turbopack.root pinned to the project. Without it Turbopack resolved CSS imports from C:\work\Projects ("Can't resolve 'tailwindcss'") and the dev server exited. A stale .next cache then gave "ComponentMod.handler is not a function" on /api/auth/login; clearing .next fixed it.
+- voltcore_erp: prisma db push added FinCashTransfer and FinCashBook.hoSiteId (additive only, checked with migrate diff first).
+- Petty cash "No data found": the voltcore tenant (Tenant.dbUrl in voltcore_superadmin, not .env) pointed at voltcore_erp, which has no cash books or entries. An earlier session had changed .env from erp_mockdemo to voltcore_erp. The tenant now points at erp_mockdemo. New scripts/switch-tenant-db.mjs shows and switches this.
+- backups/petty-cash-for-server.json (2,957 entries, HO 2,492 / site 465, Jul 2024 - Dec 2026, 15 sites) was exported with copy-cash-books.mjs on 10 Dec and never imported locally. Import check against voltcore_erp passes; not applied, the user chose demo data for now.
+- New scripts/seed-demo-hr.ts fills the HR tables of a *mockdemo DB: 18 employees (ids 1-6 match the test logins in .env), shifts, rules, holidays, 442 attendance logs, leave policies and requests, salary structure, 2 payroll runs, employee and tour requests, job openings, onboarding, resignations with clearance and exit interview, certificates, training, notices, notifications, and 4 HO-to-site fund allocations made through src/lib/cash-transfer (2 accepted, 2 pending; SITE-004 is the only site with a Site Manager). --transfers-only runs the allocations alone.
+- Backups (gitignored): backups/erp_mockdemo-2026-12-21_1209.dump and backups/voltcore_superadmin-2026-12-21_1209.dump (pg_dump -Fc).
+
+Verification:
+- tsc --noEmit: 0 errors. Dev server serves / with Tailwind CSS applied; login 200.
+- Fresh admin login through the app against erp_mockdemo: employees 18, organisation 5 depts / 12 designations, shifts 3, holidays 9, attendance 100 (page), leave policies 4, payroll 2, recruitment 5, onboarding 2, offboarding 2, certificates 6, notices 4, grades 4, attendance rules 2, fund transfers 4, HO petty cash 42, site petty cash 202. Employee view (?employeeId=) returns that employee's leave, requests and tours. User confirmed the screens show data.
+
+Still open:
+- The tenant switch was reverted twice from outside the app (11:43 and 12:04 IST); cause not found. If data "disappears", run node scripts/switch-tenant-db.mjs first.
+- Admin approval lists for leave, requests and tours are empty by design: admin@voltcore.in has an org role, so it only sees requests where it is the current approver in a configured chain. Set up chains or remove the admin's org role.
+- Security: the erp_tenant_db cookie carries the full DB URL with password and the server trusts it as sent; there is no auth middleware.
+- ESLint: 219 errors (mostly components declared inside components in onboarding-approvals.tsx and onboarding-form.tsx, counted twice via .claude/worktrees).
+- Import of the real petty cash (copy-cash-books.mjs import ... --apply) when wanted.
+- Not committed (git is not on PATH in this shell).
