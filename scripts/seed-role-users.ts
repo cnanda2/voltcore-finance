@@ -30,7 +30,7 @@
  * payslips, My Cash Requests) works for them too.
  *
  * Passwords: generated once and appended to .env (git-ignored) as
- * ACCOUNTANT_USER_*, STORE_INCHARGE_USER_* and SITE_INCHARGE_USER_* (EMAIL/PASSWORD).
+ * ACCOUNTANT_USER_*, STORE_INCHARGE_USER_* and SITE_INCHARGE_SITE004_USER_* (EMAIL/PASSWORD).
  * Re-runs reuse those, so the script never rotates a password silently.
  *
  * Re-runnable. ACCOUNTANT and STORE_INCHARGE are defined only here, so scripts/seed-fin-rbac.ts
@@ -127,7 +127,9 @@ const USERS = [
     employee: { code: 'SI001', firstName: 'Manoj', lastName: 'Yadav', designation: 'Store Incharge', department: { name: 'Stores', code: 'STOR' }, homeSite: 'SITE-004', gender: 'Male', phone: '9000000102' },
   },
   {
-    envKey: 'SITE_INCHARGE_USER',
+    // Named for its site, like the SITE_CASH_<SITE> logins: a Site Incharge
+    // login is always tied to one particular site, never a flat generic account.
+    envKey: 'SITE_INCHARGE_SITE004_USER',
     email: 'site.incharge@voltcore.in',
     roleCode: 'SITE_MGR',
     // Same site as the Store Incharge, whose MRS this user approves.
